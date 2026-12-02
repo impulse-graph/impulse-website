@@ -193,11 +193,13 @@ Both the Pure Java 25 engine and the C++20 / C-ABI kernel include an in-kernel c
         .filter("node.age >= 21 && node.active == true")
         .toList();
 
-    // 2. Parameterized SQLite-style prepared statement
-    try (var stmt = snap.prepare(
-            "MATCH (u:User)-[:FOLLOWS]->(f:User) WHERE u.id = $uid AND f.age >= $minAge RETURN f.id")) {
-        stmt.bindNode("uid", 0L).bindLong("minAge", 21L);
-        try (var rows = stmt.execute()) {
+    // 2. Auto-cached explicit-language query via GraphContext (thread & virtual-thread safe)
+    try (GraphContext ctx = GraphContext.open(Path.of("social.imps"))) {
+        QueryResult res = ctx.impCypher(
+            "MATCH (u:User)-[:FOLLOWS*]->(f:User) WHERE u.id = 0 RETURN f",
+            QueryParams.builder().bindNode("seed", 0L).build()
+        );
+        try (RowReader rows = res.rows()) {
             while (rows.next()) {
                 System.out.println("Matched friend ID: " + rows.getNodeId(0));
             }

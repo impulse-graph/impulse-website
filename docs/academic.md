@@ -55,12 +55,12 @@ In the **Kleisli Category** $\mathbf{Kl}(\mathcal{W}_R)$, objects are typed node
 
 $$(g \odot f)(a)(c) = (f(a) \gg= g)(c) = \bigoplus_{b \in \mathcal{V}_B} f(a)(b) \otimes g(b)(c)$$
 
-Kleisli composition $g \odot f$ is algebraically identical to **GraphBLAS sparse matrix-matrix multiplication** ($\mathbf{A}_{R_1} \otimes_R \mathbf{A}_{R_2}$), and monadic bind ($\mathbf{v} \gg= f$) is sparse **vector-matrix multiplication** ($\mathbf{v}^T \otimes_R \mathbf{A}_R$, executed by `OP_VXM` / `OP_MXV`):
+Kleisli composition $g \odot f$ is algebraically identical to **GraphBLAS sparse matrix-matrix multiplication** ($\mathbf{A}_{R_1} \otimes_R \mathbf{A}_{R_2}$), and monadic bind ($\mathbf{v} \gg= f$) is sparse **vector-matrix multiplication** ($\mathbf{v}^T \otimes_R \mathbf{A}_R$, executed by `OP_SPMV`, `0x34`):
 
 | Graph Workload | Frontier State $\mathbf{v}$ | Semiring $(R, \oplus, \otimes, \mathbf{0}, \mathbf{1})$ | Impulse Transition $\phi$ & Monoid $\oplus$ |
 | :--- | :--- | :--- | :--- |
-| **Boolean Reachability / ReBAC** | `OffHeapBitSet` ($\lceil N_d/64 \rceil$ words) | $(\mathbb{B}, \lor, \land, \text{false}, \text{true})$ | $\phi = \text{true}, \quad \oplus = \lor$ (Bitwise `OR`) |
-| **Batched / $N-1$ Multi-Lane ($W \le 64$)** | `TYPE_LANE_FRONTIER` ($N_d \times W$-bit words) | $(\mathbb{B}^W, \lor_W, \land_W, \mathbf{0}_W, \mathbf{1}_W)$ | Word-parallel bitwise `OR` & edge mask `AND` (`0xC0`..`0xC9`) |
+| **Boolean Reachability / ReBAC** | Adaptive 3-tier frontier (`F0..F15`, $W=1$) | $(\mathbb{B}, \lor, \land, \text{false}, \text{true})$ | $\phi = \text{true}, \quad \oplus = \lor$ (Bitwise `OR`) |
+| **Batched / $N-1$ Multi-Lane ($W \le 64$)** | Multi-lane frontier (`F0..F15`, $N_d \times W$-bit) | $(\mathbb{B}^W, \lor_W, \land_W, \mathbf{0}_W, \mathbf{1}_W)$ | Word-parallel bitwise `OR` & edge mask `AND` (`0x60`–`0x67`) |
 | **Shortest Path (BFS / Min-Plus)** | Distance vector (`float32`/`int64`) | $(\mathbb{R}_{\ge 0} \cup \{\infty\}, \min, +, \infty, 0)$ | $\phi = \sigma_s + e.\text{weight}, \quad \oplus = \min$ |
 | **Widest Path / Bottleneck Capacity** | Capacity vector (`float64`) | $(\mathbb{R}_{\ge 0} \cup \{\infty\}, \max, \min, 0, \infty)$ | $\phi = \min(\sigma_s, e.\text{cap}), \quad \oplus = \max$ |
 | **PageRank / Financial Exposure** | Score vector (`float64`) | $(\mathbb{R}, +, \times, 0, 1)$ | $\phi = \sigma_s \times e.\text{weight}, \quad \oplus = +$ (`SUM`) |
@@ -96,7 +96,7 @@ Attribute operations in `ImpScheme` and Google CEL lower directly into zero-allo
 
 $$\mathrm{filter}(p) \circ \mathrm{walk}(R) = \mathrm{walk}(R \vert_p)$$
 
-`FilterPushdownPass` fuses target and edge CEL predicates directly into the inner CSR/CSC neighbor loop (`OP_CSR_WALK_STREAM` / SIMD vector mask), discarding non-matching edges before state writeback.
+`FilterPushdownPass` fuses target and edge CEL predicates directly into the inner neighbor loop (`OP_WALK_FILTERED` `0x31` or lexical morsels `OP_WALK_MORSEL` / `OP_FILTER_MORSEL` `0x35`–`0x36`), discarding non-matching edges before state writeback.
 
 ---
 
@@ -107,12 +107,12 @@ Because an `.imps` snapshot is immutable, its Section 2 catalog records exact ou
 | Multiplicity Class | Categorical / Degree Invariant | Matrix Structure | Compiler & `ImpulseVM` Optimization |
 | :--- | :--- | :--- | :--- |
 | **Injective ($1:N$)** | Monic inbound fiber: $\forall d,\; |\pi_2^{-1}(d)| \le 1$ (e.g., `Order -> LineItem`) | At most one `1` per column | **Monoid & Atomic Elimination (`InjectiveDeduplicationBypassPass`)**: Two active sources can never collide on the same target $d$. The monoid fold $\bigoplus_{i=1}^1 x = x$ degenerates to a direct unsynchronized store. |
-| **Functional ($N:1$)** | $\forall s,\; \text{deg}^+(s) \le 1$ (e.g., `Account -> PrimaryOwner`) | At most one `1` per row | **Bounded-Degree Walk & Deforestation**: Guarantees at most one outgoing neighbor per active source; enables register-resident 2-hop fusion (`OP_CSR_WALK_2HOP`). |
+| **Functional ($N:1$)** | $\forall s,\; \text{deg}^+(s) \le 1$ (e.g., `Account -> PrimaryOwner`) | At most one `1` per row | **Bounded-Degree Walk & Deforestation**: Guarantees at most one outgoing neighbor per active source; enables L1-resident morsel fusion (`OP_WALK_MORSEL`). |
 | **Bijective ($1:1$)** | Isomorphism: $\text{deg}^+(s) \le 1 \land \text{deg}^-(d) \le 1$ | Partial permutation matrix $\mathbf{P}$ | **Distributivity over $\cap$ & Lossless Inverse**: $\tau(A \cap B) = \tau(A) \cap \tau(B)$ and $\tau^{-1}(\tau(\mathcal{S})) = \mathcal{S}$, allowing algebraic cancellation of round-trip hops. |
-| **General ($M:N$)** | Unbounded $\text{deg}^+(s), \text{deg}^-(d)$ | General sparse CSR / CSC matrix $\mathbf{A}$ | Adaptive Push/Pull selection (`DirectionSelectionPass`) with full SIMD scan and monoidal reduction $\bigoplus$. |
+| **General ($M:N$)** | Unbounded $\text{deg}^+(s), \text{deg}^-(d)$ | General sparse CSR / CSC / COO matrix $\mathbf{A}$ | Adaptive Push/Pull selection (`DirectionSelectionPass`) with full SIMD scan and monoidal reduction $\bigoplus$. |
 
 ### Wadler Deforestation Across Multi-Hop Chains
-Applying Philip Wadler's deforestation theorem ($\mathrm{map}(f) \circ \mathrm{map}(g) = \mathrm{map}(f \circ g)$) to low-multiplicity relation pairs $R_1: \mathcal{V}_A \to \mathcal{V}_B$ and $R_2: \mathcal{V}_B \to \mathcal{V}_C$, `KernelFusionPass` emits `OP_CSR_WALK_2HOP` when intermediate fan-out satisfies `OptimizerConfig` multiplicity bounds—streaming from $\mathcal{V}_A$ through $\mathcal{V}_B$ into $\mathcal{V}_C$ in CPU registers without allocating or scanning an intermediate $\mathcal{V}_B$ bitset.
+Applying Philip Wadler's deforestation theorem ($\mathrm{map}(f) \circ \mathrm{map}(g) = \mathrm{map}(f \circ g)$) to multi-step relation and predicate pipelines, lexical morsels (`OP_WALK_MORSEL` / `OP_FILTER_MORSEL` / `OP_MORSEL_COMMIT`, `0x35`–`0x38`) stream bounded 2048-lane slices through L1 cache (`MF0..MF7`, `M0..M7`) without materializing full intermediate domain vectors.
 
 ---
 
@@ -138,7 +138,7 @@ Here $\oplus_{\text{lex}}$ is associative and commutative when tie-broken by $\m
 Over IEEE-754 `float32`/`float64`, floating-point addition $(a \oplus_{\text{fp}} b)$ is commutative but **not strictly associative** due to rounding ($(10^{20} + (-10^{20})) + 1.0 \neq 10^{20} + (-10^{20} + 1.0)$). Consequently:
 
 * Boolean $(\mathbb{B}, \lor, \land)$, 64-lane bit-sliced $(\mathbb{B}^W, \lor_W, \land_W)$, integer modular arithmetic, and ordered $(\min, \max)$ reductions are **100% bitwise deterministic** across single-threaded and multi-threaded schedules.
-* Floating-point `SUM` (`OP_MXV` / PageRank) guarantees bitwise cross-engine parity (`ICTX` v1) in deterministic execution mode (`threads = 1`), with canonical IEEE-754 `NaN`, `-0.0`, and **Kleene 3-valued logic (`TRUE`, `FALSE`, `NULL`)** semantics enforced identically across C++, Java 25, Rust, and the OCaml oracle.
+* Floating-point `SUM` (`OP_SPMV` / PageRank) guarantees exact 0-ULP bitwise cross-engine parity (Dual `ICTX` v2) via deterministic pairwise tree-sums and 2-phase radix scatter-reduction, with canonical `NaN -> NULL`, `-0.0`, and **Kleene 3-valued logic (`TRUE`, `FALSE`, `NULL`)** semantics enforced identically across C++, Java 25, Rust, and the OCaml oracle.
 
 ---
 
@@ -154,12 +154,12 @@ When $\oplus$ is **idempotent** ($a \oplus a = a$, e.g., Boolean reachability $\
 1. **Semi-Naive Delta Tracking**: Only newly discovered frontier elements $\Delta \mathcal{S}^{(k)} = \mathcal{S}^{(k)} \setminus \mathcal{S}^{(k-1)}$ need to be expanded on iteration $k + 1$.
 2. **Chaotic Asynchronous Convergence**: Under idempotent updates, concurrent worker threads can relax target states without per-iteration barriers while still converging to the unique least fixed point $\mathcal{S}^*$. Non-idempotent semirings ($+/\times$) preserve strict Bulk Synchronous Parallel (BSP) step boundaries so each path of length $k$ is accumulated exactly once.
 
-### 6.2 Multi-Lane Bit-Sliced Semirings ($\mathbb{B}^W$, `0xC0`..`0xC9`)
-Graph traversal is memory-bandwidth bound: fetching `row_offsets[u]` and `col_targets[e]` from DRAM dominates arithmetic. By lifting the scalar Boolean semiring $\mathbb{B}$ to the $W$-fold product Boolean algebra $\mathbb{B}^W$ ($W \in \{8, 16, 32, 64\}$, `TYPE_LANE_FRONTIER = 0x10`):
+### 6.2 Multi-Lane Bit-Sliced Semirings ($\mathbb{B}^W$, `0x60`–`0x67`)
+Graph traversal is memory-bandwidth bound: fetching `row_offsets[u]` and `col_targets[e]` from DRAM dominates arithmetic. By lifting the scalar Boolean semiring $\mathbb{B}$ to the $W$-fold product Boolean algebra $\mathbb{B}^W$ ($W \in \{8, 16, 32, 64\}$ in `F0..F15`):
 
 * Each node $u$ carries a $W$-bit lane word $L[u] \in \{0, 1\}^W$.
-* A single CSR neighbor scan propagates **up to 64 independent seed queries or 64 counterfactual $N-1$ edge-outage scenarios** (`OP_LANE_SET_EDGE_MASK`) per memory read (`L_next[v] |= (L_curr[u] & edge_mask[e])`).
-* Consensus / bridge discovery across $K$ semantic vector anchors (`OP_LANE_FILTER_QUORUM`, `0xC6`) reduces to hardware population count: $\mathrm{popcount}(L[v]) \ge q$.
+* A single CSR/COO neighbor scan propagates **up to 64 independent seed queries or 64 counterfactual $N-1$ edge-outage scenarios** (`OP_LANE_WALK`, `0x63`) per memory read (`L_next[v] |= (L_curr[u] & edge_mask[e])`).
+* Consensus / bridge discovery across $K$ semantic vector anchors (`OP_LANE_FILTER_QUORUM`, `0x65`) reduces to hardware population count: $\mathrm{popcount}(L[v]) \ge q$.
 
 ### 6.3 Analytical Cost Model: CSR Push vs. CSC Pull vs. Linear Scan
 Given source cardinality $n_{\text{src}}$, target cardinality $n_{\text{dst}}$, edge count $m$, and active source frontier cardinality $s = |\mathcal{S}_{\text{Src}}|$:
@@ -168,13 +168,13 @@ Given source cardinality $n_{\text{src}}$, target cardinality $n_{\text{dst}}$, 
                         Active Source Frontier Density (s / n_src)
  0%                         5% – 15%                          60%+                   100%
  ├─────────────────────────────┼────────────────────────────────┼────────────────────────┤
-   CSR Push (OP_CSR_WALK)        CSC Pull (OP_CSC_WALK)           Linear BitSet / Stream
+   CSR Push (OP_WALK.csr)        CSC Pull (OP_WALK.csc)           Linear BitSet / Stream
    • Work: O(s · d_out)          • Work: O(n_dst) w/ early exit   • Sequential SIMD scan
    • Sparse seed frontiers       • Zero target write conflicts    • Full-domain analytics
 ```
 
-* **CSR Push (`OP_CSR_WALK`, $s / n_{\text{src}} < 5\%$)**: Reads only outgoing slices of the $s$ active sources ($O(s \cdot \hat{d}_{\text{out}})$).
-* **CSC Pull (`OP_CSC_WALK`, $5\% \le s / n_{\text{src}} \le 60\%$, idempotent $\oplus$)**: Iterates sequentially over target nodes $d \in \mathcal{V}_{\text{Dst}}$, writing contiguously with zero scatter-write cache misses or atomic contention, and **early-exits** row $d$ upon encountering the first active parent in `csc_sources`.
+* **CSR Push (`OP_WALK.csr`, $s / n_{\text{src}} < 5\%$)**: Reads only outgoing slices of the $s$ active sources ($O(s \cdot \hat{d}_{\text{out}})$).
+* **CSC Pull (`OP_WALK.csc`, $5\% \le s / n_{\text{src}} \le 60\%$, idempotent $\oplus$)**: Iterates sequentially over target nodes $d \in \mathcal{V}_{\text{Dst}}$, writing contiguously with zero scatter-write cache misses or atomic contention, and **early-exits** row $d$ upon encountering the first active parent in `csc_sources`.
 
 ---
 
@@ -191,7 +191,7 @@ The aggregation step $\mathbf{m}_v^{(\ell+1)}$ is structurally identical to Impu
 Impulse's memory model corresponds directly to **Substructural (Linear) Type Theory** (Girard, 1987):
 
 * **Exponential Modality ($!\mathcal{G}$)**: An immutable `.imps` snapshot is typed as $!\mathcal{G}$—a read-only resource mapped into clean OS page-cache pages that can be shared across unlimited concurrent threads and processes with zero locks or copy-on-write duplication.
-* **Linear Frontier Buffers ($S_{\text{Src}} \multimap S_{\text{Dst}}$)**: Per-query scratch frontiers bound to VM registers (`R0`..`R63`) are linear resources consumed and recycled across non-overlapping liveness intervals by `RegisterAllocationPass`, guaranteeing **zero dynamic heap allocations (`malloc` / `new`)** in the hot execution loop.
+* **Linear Frontier Buffers ($S_{\text{Src}} \multimap S_{\text{Dst}}$)**: Per-query scratch frontiers bound to VM frontier registers (`F0..F15`) are linear resources bounded statically by `impulse_vm_plan_memory` and recycled across non-overlapping liveness intervals inside caller-owned `scratch_ws`, guaranteeing **zero dynamic heap allocations (`malloc` / `new`)** in the hot execution loop.
 
 ---
 
@@ -200,16 +200,16 @@ Impulse's memory model corresponds directly to **Substructural (Linear) Type The
 | Category Theory / PL Concept | Sparse Linear Algebra (GraphBLAS) | Impulse Graph Physical Realization |
 | :--- | :--- | :--- |
 | **Object $D \in \mathrm{Ob}(\mathbf{C}_{\text{Schema}})$** | Vector module $R^{N_D}$ | Node domain with dense IDs $0 \dots N_D - 1$ (`uint16`/`32`/`64`) |
-| **Morphism $R: A \to B$** | Sparse matrix $\mathbf{A}_R \in R^{N_A \times N_B}$ | 128B-aligned CSR (`A`) and CSC (`A^T`) segments |
-| **Kleisli Bind ($\mathbf{v} \gg= f$)** | Vector-matrix multiply ($\mathbf{v}^T \otimes_R \mathbf{A}_R$) | `OP_CSR_WALK`, `OP_CSC_WALK`, `OP_VXM` |
-| **$W$-Fold Boolean Algebra ($\mathbb{B}^W$)** | Bit-packed SpMM ($\mathbf{A} \otimes \mathbf{B}_{N \times W}$) | `TYPE_LANE_FRONTIER` (`0xC0`..`0xC9`, 8/16/32/64 lanes) |
-| **Grothendieck Fibration ($\mathcal{P}: \mathbf{E} \to \mathbf{B}$)** | Topology separated from attribute tensors | Disjoint CSR/CSC sections vs. SoA attribute columns |
+| **Morphism $R: A \to B$** | Sparse matrix $\mathbf{A}_R \in R^{N_A \times N_B}$ | 128B-aligned CSR (`A`), CSC (`A^T`), and v0.11 COO segments |
+| **Kleisli Bind ($\mathbf{v} \gg= f$)** | Vector-matrix multiply ($\mathbf{v}^T \otimes_R \mathbf{A}_R$) | `OP_WALK` (`0x30`), `OP_SPMV` (`0x34`) |
+| **$W$-Fold Boolean Algebra ($\mathbb{B}^W$)** | Bit-packed SpMM ($\mathbf{A} \otimes \mathbf{B}_{N \times W}$) | Multi-lane frontiers in `F0..F15` (`0x60`–`0x67`, 8/16/32/64 lanes) |
+| **Grothendieck Fibration ($\mathcal{P}: \mathbf{E} \to \mathbf{B}$)** | Topology separated from attribute tensors | Disjoint CSR/CSC/COO sections vs. SoA attribute columns |
 | **Functional Lens ($L: S \to A$)** | Column vector projection | Late SoA offset load on surviving frontier IDs |
 | **Functional Prism ($P: S \to \mathrm{Opt}\langle A \rangle$)** | Block sparsity mask | Section 2 `[min, max]` Zone-Map pruning |
 | **Monic Inbound Morphism ($1:N$)** | Column-monomial matrix ($\le 1$ entry/col) | `InjectiveDeduplicationBypassPass` (lock/monoid elision) |
-| **Wadler Deforestation** | Fused two-step implicit SpGEMM | `OP_CSR_WALK_2HOP` register-resident 2-hop walk |
-| **First Futamura Projection** | Specialized SpMV codegen | Java 25 `MethodHandle` combinator JIT (`ShaderCompiler`) |
-| **Exponential / Linear Types ($!\mathcal{G}, S \multimap S$)** | Read-only matrix + ping-pong work vectors | Shared `mmap` `.imps` + caller-allocated `R0`..`R63` scratch arena |
+| **Wadler Deforestation** | Fused streaming pipeline | Lexical morsels (`OP_WALK_MORSEL` / `OP_MORSEL_COMMIT`, `0x35`–`0x38`) |
+| **First Futamura Projection** | Specialized SpMV codegen | Java 25 `MethodHandle` combinator JIT (`ImpulseMethodHandleCompiler`) |
+| **Exponential / Linear Types ($!\mathcal{G}, S \multimap S$)** | Read-only matrix + ping-pong work vectors | Shared `mmap` `.imps` + caller-owned 2-buffer `scratch_ws` / `result_buf` |
 
 ---
 

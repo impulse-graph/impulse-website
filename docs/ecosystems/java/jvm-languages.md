@@ -6,7 +6,47 @@ Because `impulse-api` exposes clean Java interfaces without checked exceptions o
 
 ## 1. Kotlin (`org.impulsegraph:impulse-kotlin`)
 
-`impulse-kotlin` provides `@JvmInline` value classes (`NodeId`, `RelationName`), `ImpulseSnapshots.withSnapshot`, operator overloads, `Sequence<Int>` bitset adapters, `@ImpulseQueryDslMarker` query builders, and **Kotlin Coroutines** `suspend` wrappers (`executeAsync`, `awaitDrainedAsync`, `drainAndCloseAsync`).
+`impulse-kotlin` depends **only on `impulse-api`** at compile time (`impulse-storage`, `impulse-vm`, and `impulse-compiler` are discovered at runtime via `ServiceLoader`). It provides `ImpulseContexts.withContext`, explicit per-language query extensions (`impCypher`, `impK`, `impLog`, `impScheme`, plus Coroutines `Async` variants), epoch-pinned `withSession`, caller-owned `withWorkspace`, `QueryParamsDsl`, `@JvmInline` value classes (`NodeId`, `RelationName`), `ImpulseSnapshots.withSnapshot`, `Sequence<Int>` bitset adapters, and `@ImpulseQueryDslMarker` query builders.
+
+### `GraphContext` in Kotlin (`impCypher`, `impK`, Sessions & Swap)
+
+```kotlin
+import org.impulsegraph.api.context.GraphContextConfig
+import org.impulsegraph.kotlin.*
+import java.nio.file.Path
+
+val cfg = GraphContextConfig.builder()
+    .maxWorkspaces(16)
+    .defaultGasLimit(100_000L)
+    .build()
+
+ImpulseContexts.withContext(Path.of("datasets/social.imps"), cfg) { ctx ->
+    val reachCypher = "MATCH (a:User)-[:KNOWS*]->(b:User) WHERE a.id = 0 RETURN b"
+    ctx.pinImpCypher(reachCypher)
+
+    val reached: Set<Int> = ctx.impCypher(reachCypher) {
+        bindNode("seed", 0L)
+    }.toBitSet().toSet()
+
+    val total = ctx.impK("""
+        bal : DECIMAL(10, 2) = load("User", "balance");
+        total = sum(bal);
+    """.trimIndent()).toDecimal64()
+
+    ctx.withSession { session ->
+        ctx.withWorkspace { ws ->
+            val f1 = session.impCypher(reachCypher, workspace = ws) {
+                bindNode("seed", 0L)
+            }.toFrontier()
+            val f2 = session.impCypher(reachCypher, workspace = ws) {
+                bindFrontier("seed", f1)
+            }.toBitSet().toSet()
+        }
+    }
+
+    ctx.swap(Path.of("datasets/social_v2.imps"))
+}
+```
 
 ### Dependency
 
@@ -186,7 +226,7 @@ Because `ImpulseVM`'s canonical compiler IR (`ImpScheme`) is an S-expression AST
 
 ## 4. Core Java SDK Reference & Aggregated Javadocs
 
-For low-level Java engine interfaces—including `ImpulseStatement` / `RowReader`, monoidic state reducers (`:MIN`, `:MAX`, `:SUM`, `:AVG`, `:ARGMIN`, `:ARGMAX`), and Multi-Lane Bit-Sliced Execution (`VmLaneFrontier`, `0xC0..0xCB`)—see:
+For low-level Java engine interfaces—including `ImpulseStatement` / `RowReader`, monoidic state reducers (`:MIN`, `:MAX`, `:SUM`, `:AVG`, `:ARGMIN`, `:ARGMAX`), and Multi-Lane Bit-Sliced Execution (`VmLaneFrontier`, `0x60`–`0x6F`)—see:
 
 * **[Java SDK Reference (`impulse-graph-java`)](../../reference/java-api.md)**
 * **[Interactive Multi-Module Javadocs (`/javadoc/index.html`)](/javadoc/index.html)**

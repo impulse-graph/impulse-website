@@ -166,5 +166,5 @@ with Snapshot("interactions.imps") as snap:
 
 * **[Python & PyTorch Ecosystem Hub](../ecosystems/python/index.md)**: Complete overview of Python installation, APIs, and ML integrations.
 * **[Building Snapshots from Parquet & CSV](../ecosystems/python/snapshots-from-parquet-csv.md)**: Full `manifest.json` reference, fixed-size embedding columns, and Reverse Cuthill-McKee (`--rcm`) cache optimization.
-* **[GNN Training & Vamana Vector Search](../ecosystems/python/gnn-and-vector-search.md)**: Multi-million-node neighborhood sampling and hybrid graph + ANN search (`0x08`, `0xCA`..`0xCB`).
+* **[GNN Training & Vamana Vector Search](../ecosystems/python/gnn-and-vector-search.md)**: Multi-million-node neighborhood sampling and hybrid graph + ANN search (`0x08`, `0x69`–`0x6A`).
 * **[Python SDK Reference](../reference/python-api.md)**: Complete method signatures for `Snapshot`, `Traversal`, `vm.QueryBuilder`, and `Writer`.

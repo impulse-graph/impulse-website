@@ -7,13 +7,13 @@ flowchart TD
     subgraph Spec["Open Normative Layer (Language-Neutral)"]
         IMPS[".imps Binary Snapshot Format (4KB Page 0, 128B CSR/CSC/SoA)"]
         YAML[".imps.schema.yaml Structural Schema Contract"]
-        ISA["impOps 64-Bit Register Bytecode ISA (R0..R63)"]
+        ISA["impOps v0.11 64-Bit Nibble Register ISA (R/F/V Banks)"]
     end
 
     Spec --> JVM["Java & JVM Enterprise Runtime (Pure Java 21 LTS / 25+ FFM & Vector API)"]
     Spec --> PY["Python, Data Science & ML Track (pybind11 + C++20 Kernel, NumPy/PyTorch)"]
     Spec --> NAT["Native Systems & Polyglot C-ABI (C++20, Rust, Go, .NET, Node.js)"]
-    Spec --> OCAML["Normative Verification Oracle (Pure Functional OCaml & ICTX v1)"]
+    Spec --> OCAML["Normative Verification Oracle (Pure Functional OCaml & Dual ICTX v2)"]
 ```
 
 ---
@@ -37,7 +37,7 @@ Choose the developer hub matching your primary deployment environment and toolch
 | **1. Java & JVM Enterprise** | **100% Pure Java 21 LTS / 25+** (`java.lang.foreign` FFM + `jdk.incubator.vector`). Zero JNI, zero `.so`/`.dylib` native libraries, zero third-party runtime dependencies in core modules. | `impulse-bom`, `impulse-maven-plugin` (7 Mojos), `impulse-codegen` AOT builders, pure-Java `impulse-j` CLI, Kotlin / Scala 3 / Clojure DSLs. | Spring Boot / Quarkus / gRPC services, ReBAC authorization, AML screening, Kubernetes zero-downtime hot-swap (`SnapshotLifecycleManager`). | **[Java & JVM Hub](java/index.md)** |
 | **2. Python, Data Science & ML** | Pre-built **`pybind11` wheels** (`pip install impulse-graph`) embedding the C++20 SIMD kernel (`libimpulse_graph_static`). | `impulse build` Parquet/CSV compiler, zero-copy `memoryview` / NumPy / SciPy CSR / PyTorch tensor views. | Graph analytics notebooks, disk-backed GNN neighbor sampling over multi-hundred-GB graphs, GraphRAG & Vamana ANN vector retrieval. | **[Python & ML Hub](python/index.md)** |
 | **3. Native Systems & Polyglot C-ABI** | Zero-dependency **C++20 / Highway SIMD kernel** (`libimpulse_graph`), self-contained **Rust** crate, Go (CGo), .NET 8+ (P/Invoke), Node.js (N-API). | Native **`impulse-graph` (`impulse`) CLI** with Parquet ingestion, RCM / Vamana-locality reordering, and Ed25519 signing. | Embedded systems, Rust services, high-density C++ engines, power-grid contingency simulation, CI data pipelines. | **[Native & C-ABI Hub](native/index.md)** |
-| **4. Normative Verification Oracle** | Pure functional **OCaml** reference interpreter (`impulse-ocaml`) computing canonical `ICTX` v1 state hashes. | Four-Way Polyglot Validation Suite (`four_way_validation.py`) & differential contract fuzzer. | Formal ISA semantics, cross-engine bitwise parity verification across C++ (`-O3` / `-O0`), Java 25, and OCaml. | **[Polyglot Validation](../contributing/polyglot-validation.md)** |
+| **4. Normative Verification Oracle** | Pure functional **OCaml** reference interpreter (`impulse-ocaml`) computing canonical Dual `ICTX` v2 state hashes. | Four-Way Polyglot Validation Suite (`four_way_validation.py`) & differential contract fuzzer. | Formal ISA semantics, cross-engine bitwise parity verification across C++ (`-O3` / `-O0`), Java 25, and OCaml. | **[Polyglot Validation](../contributing/polyglot-validation.md)** |
 
 ---
 
@@ -57,7 +57,7 @@ Decoupling the binary data layout (`.imps`) and instruction set (`impOps`) from 
 * **Pure Managed `.NET` Runtime Track**: A pure C# implementation built on `System.IO.MemoryMappedFiles.MemoryMappedFile`, `Span<T>`, and `System.Runtime.Intrinsics.Vector512` can mount `.imps` files directly without P/Invoke native binaries.
 * **WebAssembly (`wasm32` SIMD128) Edge & Browser Track**: A compact `wasm32` `ImpulseVM` runtime using 128-bit WebAssembly SIMD instructions can execute `.impb` programs directly over range-fetched or OPFS-mounted `.imps` snapshots inside Cloudflare Workers or browser tabs.
 
-Any new runtime implementation achieves full ecosystem compatibility by passing the normative **531-vector `ImpulseVM` compliance suite** (`impulse-graph-spec/test-vectors/`) and matching the OCaml oracle's `ICTX` v1 register, flag, and status hashes bit-for-bit.
+Any new runtime implementation achieves full ecosystem compatibility by passing the normative **682-vector `ImpulseVM` v0.11 compliance suite** (`impulse-graph-spec/test-vectors/vm-impas/`, 78/78 opcodes & 452/452 subops across `P0..P3`) and matching the OCaml oracle's Dual `ICTX` v2 register, flag, and status hashes bit-for-bit.
 
 ---
 

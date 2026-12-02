@@ -9,7 +9,7 @@
 ## 1. Two Roles: Predicate Filters vs. Column Projections
 
 1. **Predicate Mode (`.filter(...)`, `.out(rel, cel)`, `WHERE`)**:
-    * Evaluates boolean expressions into off-heap bitmasks (`TYPE_BITSET_HANDLE`), driving SIMD frontier pruning (`OP_NODE_FILTER`, `OP_CSR_WALK_FILTERED`).
+    * Evaluates boolean expressions into off-heap Kleene 3VL bitmasks and adaptive frontiers (`F0..F15`), driving SIMD frontier pruning (`OP_NODE_FILTER` `0x44`, `OP_WALK_FILTERED` `0x31`, `OP_WALK_MORSEL` / `OP_FILTER_MORSEL` `0x35`–`0x36`).
     * Example: `.out("TRANSFERRED_TO", "edge.amount >= 1000.0 && !tgt.is_frozen")`
 2. **Projection Mode (`.outWithState(...)`, `.project(...)`, `RETURN`)**:
     * Evaluates numeric, temporal, or conditional expressions over active nodes/edges into 128-byte-aligned off-heap state vectors and Apache Arrow-compatible result columns.
