@@ -17,8 +17,8 @@ When `impulse build` compiles raw CSV or Parquet files, dense node IDs (`0 .. N_
 | Flag | Reordering Strategy | Best For | Mechanism |
 | :--- | :--- | :--- | :--- |
 | **`--rcm`** | **Reverse Cuthill-McKee** | Multi-hop BFS, Connected Components, PageRank, GNN SpMM | Minimizes matrix bandwidth $\max_{(u,v) \in E} |\pi(u) - \pi(v)|$ so neighbors of $u$ cluster within the same 64-byte CPU cache lines. |
-| **`--vamana-locality`** | **Vamana Medoid BFS** | Hybrid Vector ANN (`OP_VECTOR_ANN_SEARCH` `0xCA`) | Orders domain nodes by BFS hop distance from `VamanaHeader.medoid_node_id`, co-locating early beam-search hops in memory and remapping the Vamana graph in $O(N \cdot R + N \cdot D)$ time. |
-| **`--degree-sort`** | **Out-Degree Descending** | Power-law hub filtering & triangle counting (`OP_TC_SWEEP_BATCH`) | Assigns dense IDs `0, 1, 2, ...` to the highest-degree hub nodes so hot adjacency lists stay pinned in L1/L2 cache. |
+| **`--vamana-locality`** | **Vamana Medoid BFS** | Hybrid Vector ANN (`OP_VECTOR_ANN_SEARCH` `0x69`) | Orders domain nodes by BFS hop distance from `VamanaHeader.medoid_node_id`, co-locating early beam-search hops in memory and remapping the Vamana graph in $O(N \cdot R + N \cdot D)$ time. |
+| **`--degree-sort`** | **Out-Degree Descending** | Power-law hub filtering & triangle counting (`OP_GRAPH_KERNEL.tri_count`) | Assigns dense IDs `0, 1, 2, ...` to the highest-degree hub nodes so hot adjacency lists stay pinned in L1/L2 cache. |
 | **`--csc`** | **Reverse CSC Materialization** | Bidirectional traversals (`.in(...)`, `<-[]-` in openCypher) | Transposes forward CSR into 128-byte-aligned Compressed Sparse Column arrays for $O(1)$ incoming offset lookups. |
 | **`--encoding <ENC>`** | **Target Column Layout** | GPU SpMM (`sliced_ellpack`) or compact storage | Re-encodes target columns (`raw_uint32`, `sliced_ellpack`, `delta_vbyte`, `simdcomp`). |
 | **`--strip-mappings`**<br>**`--strip-properties`** | **Section Stripping** | Edge-embedded / IoT topology-only deployments | Removes string key catalogs or DTO attribute blocks when queries operate purely on dense IDs. |

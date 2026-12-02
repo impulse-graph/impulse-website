@@ -7,7 +7,7 @@ Chronological technical changelog across the **Impulse Graph Engine** repositori
 ## `v0.11.0` — Unified `impOps` v0.11 ISA, `.imps` v0.11 COO Layout & 2-Buffer Zero-Allocation Lifecycle
 
 **Format Version**: `.imps` Binary Snapshot Format `v0.11.0` (`0x000B`, backward-compatible reader for `v0.9.0` and `v0.10.0`)  
-**Bytecode Container**: `.impb` v11 (32-byte header + fixed 64-bit nibble-encoded instruction words)
+**Bytecode Container**: `.impb` (`0x000B`, 32-byte header + fixed 64-bit nibble-encoded instruction words)
 
 ### 1. `ImpulseVM` v0.11 Architecture & ISA Cutover
 * **Compact 78-Opcode ISA (452 Subops)**: Consolidated the retired v0.10 ISA into 78 active opcodes + `0xFF` extension payload (`isa_v0_11.yaml` single source of truth generating C++, Java, OCaml, and Rust ISA tables).
@@ -17,15 +17,15 @@ Chronological technical changelog across the **Impulse Graph Engine** repositori
 
 ### 2. `.imps` Binary Snapshot Format `v0.11.0` (`0x000B`)
 * **192-Byte Relation Directory Entry**: Extended relation descriptors with dedicated 128-byte-aligned COO source, target, and edge-id arrays (`coo_src`, `coo_tgt`, `coo_edge_id`) and `coo_order` flags (`SRC_MAJOR`, `TGT_MAJOR`, `UNSORTED`, `EDGE_ID_SORTED`).
-* **CLI & Writer Support**: Added v0.11 COO serialization to `impulse-rust` (`SnapshotWriter::set_relation_coo_v11`, `set_domain_dense_id_width`) and updated `impulse-cli` (`assemble`, `disassemble`, `compile`, `run`) to canonical `.impb` v11.
+* **CLI & Writer Support**: Added v0.11 COO serialization to `impulse-rust` (`SnapshotWriter::set_relation_coo_v11`, `set_domain_dense_id_width`) and updated `impulse-cli` (`assemble`, `disassemble`, `compile`, `run`) to canonical `.impb` (`0x000B`).
 
 ### 3. Polyglot FFI & Verification Gate
 * **Polyglot FFI Bindings**: Migrated `impulse-rust`, `impulse-python`, `impulse-node`, `impulse-go`, and `impulse-dotnet` to `impulse_vm_v11.h` (`VmWorkspace` / `impulse_vm_execute_v11` / `impulse_vm_plan_memory`).
 * **Empirical Verification Results (4-Way Parity: C++ `-O3`, C++ `-O0`, Java 25, OCaml)**:
-  * **Spec Compliance Suite**: `682/682` `.impas` vectors PASS (`116` metamorphic checks across geometry profiles `P0..P3`), `78/78` opcodes (100%), `452/452` subops (100%).
-  * **Metamorphic Property Gate**: `2,000/2,000` PASS across 18 algebraic/structural laws × 4 engines (`5.01s`).
-  * **4-Way Differential Fuzzer**: `20,000/20,000` random fixtures (`0` divergences) + `500,000/500,000` corpus mutation iterations (`0` divergences, `14,269.9` iters/s, Dual ICTX v2 logical+physical digest identity).
-  * **E2E Graph500 Benchmark (`16,384` nodes, `261,829` edges)**: C++ `2hop = 142.96 µs`, `bfs = 171.58 µs`; Java 25 `2hop = 107.63 µs`, `bfs = 181.38 µs` (exact cardinality parity: `10,308` and `10,918`).
+    * **Spec Compliance Suite**: `682/682` `.impas` vectors PASS (`116` metamorphic checks across geometry profiles `P0..P3`), `78/78` opcodes (100%), `452/452` subops (100%).
+    * **Metamorphic Property Gate**: `2,000/2,000` PASS across 18 algebraic/structural laws × 4 engines (`5.01s`).
+    * **4-Way Differential Fuzzer**: `20,000/20,000` random fixtures (`0` divergences) + `500,000/500,000` corpus mutation iterations (`0` divergences, `14,269.9` iters/s, Dual ICTX v2 logical+physical digest identity).
+    * **E2E Graph500 Benchmark (`16,384` nodes, `261,829` edges)**: C++ `2hop = 142.96 µs`, `bfs = 171.58 µs`; Java 25 `2hop = 107.63 µs`, `bfs = 181.38 µs` (exact cardinality parity: `10,308` and `10,918`).
 
 ---
 

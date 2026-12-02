@@ -1,142 +1,95 @@
-# ImpScheme Specification (`.impscm`)
+# ImpScheme v0.11 Specification (`.impscm`)
 
 !!! note "Internal Compiler IR — Prefer Higher-Level APIs for Application Queries"
-    **ImpScheme (`.impscm`) is primarily an internal compiler implementation detail**—the homoiconic S-Expression Intermediate Representation (IR) that sits between Impulse's user-facing frontends and the `impOps` bytecode emitter.
+    **ImpScheme (`.impscm`) is primarily an internal compiler implementation detail**—the homoiconic, storage-agnostic, ISA-agnostic SSA S-Expression Intermediate Representation (IR) that sits between Impulse's user-facing frontends and the `impOps` v0.11 bytecode emitter.
 
-    While writing `.impscm` directly is fully supported (and useful for compiler pass debugging, custom macro authoring, or low-level benchmarking), **application developers will almost always be better served by higher-level options**:
+    While writing `.impscm` directly is supported (and useful for compiler pass debugging, custom macro authoring, or low-level benchmarking), **application developers will almost always be better served by higher-level options**:
 
     * **[Fluent Traversal API](../query-api/fluent-api.md)** (`snap.domain("User").fromKey(...).out(...)`)
     * **[openCypher Prepared Statements](opencypher.md)** (`snap.prepare("MATCH ... WHERE ... RETURN ...")`)
     * **[Google CEL Filters & Projections](cel.md)** (`node.age >= 21 && edge.amount > 1000.0`)
     * **[ImpK](impk.md)** or **[ImpLog](implog.md)** domain-specific languages
 
-    All of those higher-level interfaces automatically compile down to this exact `ImpScheme` IR under the hood.
+    All of those higher-level interfaces lower into `ImpScheme` v0.11 IR under the hood.
 
 > **Architectural Role**: **Universal Compiler IR & Low-Level Macro Extension Target**
 >
-> **ImpScheme** (`.impscm`) serves as the common AST compiler bus where logical optimization passes (filter fusion, partition elimination, direction selection, and register allocation) are performed before emitting `ImpulseVM` bytecode.
-
-
----
-
-## 1. Syntax & Core Primitives
-
-ImpScheme uses parenthesized Lisp/Scheme forms. All expressions are evaluated prefix style.
-
-### Primitive Data Types
-* `node` (u32 node index)
-* `bitset` (Roaring bitmap / dense bitset handle)
-* `lane-frontier` (8/16/32/64-bit multi-lane bit-sliced frontier handle, `TYPE_LANE_FRONTIER = 0x10`, `v0.10.0`)
-* `graph` (snapshot handle)
-* `int` / `float` / `bool` (scalar primitives)
-
-### Core Language Forms
-
-```scheme
-;; Top-Level Program Block
-(program
-  body ...)
-
-;; Defining a Named Query
-(define-query query-name
-  body ...)
-
-;; Lexical Bindings
-(let ([var1 val1]
-      [var2 val2])
-  body ...)
-
-;; Variable Assignment
-(set! var val)
-
-;; Return Form
-(return expr)
-
-;; Transitive Closures & Fixed-Point Loops
-(fixpoint "RELATION" max-iters body ...)
-(loop-while condition body ...)
-```
+> **ImpScheme v0.11** (`.impscm`) serves as the common statically-typed SSA compiler bus where logical optimization passes (constant folding, filter pushdown, morsel fusion, direction/layout selection, and 3-bank register allocation) run before emitting `ImpulseVM` v0.11 bytecode.
 
 ---
 
-## 2. Graph & Vector Operators
+## 1. Normative v0.11 Design Invariants
 
-ImpScheme exposes native `impOps` primitives directly as S-expressions:
+1. **Zero Physical Storage Leakage**: `ImpScheme` expresses **logical** graph operations only (`(walk :fwd "FOLLOWS" f)`, `(collect :frontier-ids "out" f)`). Physical layouts (`CSR`, `CSC`, `COO`), push/pull direction switching, and 3-tier frontier promotions are strictly backend/VM decisions.
+2. **Zero VM/ISA Leakage**: `ImpScheme` never exposes register bank indices (`R0`, `F1`, `V2`, `M0`), opcode numbers, `subop` selectors, or `flags:4` modifiers. Values are bound lexically via immutable SSA `let` bindings; host inputs use symbolic `$param_name` references.
+3. **Strict Per-Domain Static Typing**: Every `(frontier "Dom")`, `(lane-frontier "Dom")`, and `(vec "Dom" T)` carries a static domain validated against the snapshot catalog before codegen.
+4. **Kleene Three-Valued Logic (3VL) & Canonical `NaN`**: All scalar, vector, and predicate forms obey Kleene 3VL (`#t`, `#f`, `null`), with IEEE-754 `NaN` canonicalized to `null`.
+5. **Deterministic Equivalence**: Every well-typed `.impscm` program yields one deterministic result independent of optimization level (`-O3` vs `-O0`), engine (`C++` vs `Java` vs `OCaml`), physical layout (`CSR` vs `CSC` vs `COO`), and `max_dop`.
 
-| ImpScheme Form | Functionality | Target `impOps` Opcode |
+---
+
+## 2. Syntax, Types & Core SSA Forms
+
+### Static Type Universe
+
+| Type Syntax | Category | VM Bank Mapping |
 | :--- | :--- | :--- |
-| `(csr-walk "REL")` | Advance 1-hop across relation via forward CSR | `OP_CSR_WALK` |
-| `(csc-walk "REL")` | Reverse 1-hop traversal via CSC | `OP_CSC_WALK` |
-| `(csr-walk-2hop "R1" "R2")` | Fused 2-hop forward traversal | `OP_CSR_WALK_2HOP` |
-| `(set:intersect a b)` | Bitset intersection (AND) | `OP_ROARING_BITMAP_AND` (`OP_SET_INTERSECT`) |
-| `(set:union a b)` | Bitset union (OR) | `OP_ROARING_BITMAP_OR` (`OP_SET_UNION`) |
-| `(set:difference a b)` | Bitset difference (AND-NOT) | `OP_ROARING_BITMAP_AND_NOT` (`OP_SET_DIFFERENCE`) |
-| `(collect-bitset)` | Materialize surviving frontier into output register | `OP_COLLECT_BITSET` |
-| `(lane-init-seeds seed_reg width_flag)` | Initialize `TYPE_LANE_FRONTIER` from up to 64 seed node IDs (`v0.10.0`) | `OP_LANE_INIT_SEEDS` (`0xC0`) |
-| `(lane-init-groups pairs_reg num_groups)` | Initialize `TYPE_LANE_FRONTIER` from `(node_id, group_idx)` pairs (`v0.10.0`) | `OP_LANE_INIT_GROUPS` (`0xC1`) |
-| `(lane-set-edge-mask pairs_reg "REL")` | Attach counterfactual per-edge trip mask for relation `"REL"` (`v0.10.0`) | `OP_LANE_SET_EDGE_MASK` (`0xC2`) |
-| `(lane-walk-csr "REL" [1])` | Bit-sliced forward CSR step (optional `1` enables `FIXPOINT` loop) (`v0.10.0`) | `OP_LANE_CSR_WALK` (`0xC3`) |
-| `(lane-walk-csc "REL" [1])` | Bit-sliced reverse CSC step (optional `1` enables `FIXPOINT` loop) (`v0.10.0`) | `OP_LANE_CSC_WALK` (`0xC4`) |
-| `(lane-prune-mask mode arg0 arg1)` | Prune lane bits (`0` = deny mask, `1` = `ALLOW & ~DENY`, `2` = hub quorum) (`v0.10.0`) | `OP_LANE_PRUNE_MASK` (`0xC5`) |
-| `(lane-filter-quorum min_quorum mask_reg)` | Filter nodes with `popcount(lanes[u] & req_mask) >= min_quorum` into `TYPE_BITSET_HANDLE` (`v0.10.0`) | `OP_LANE_FILTER_QUORUM` (`0xC6`) |
-| `(lane-reduce-and)` | Bitwise AND reduction across all domain nodes (`v0.10.0`) | `OP_LANE_REDUCE_AND` (`0xC7`) |
-| `(lane-reduce-attr attr_id reduce_op)` | Per-lane attribute reduction (`SUM`, `MIN`, `MAX`, `COUNT`, `ARGMIN`, `ARGMAX`) (`v0.10.0`) | `OP_LANE_REDUCE_ATTR` (`0xC8`) |
-| `(lane-set-cover mask_reg mode)` | Greedy minimum witness node cover or 2-node pair cover over `mask_reg` (`v0.10.0`) | `OP_LANE_SET_COVER` (`0xC9`) |
-| `(vector-ann-search q_reg top_k idx_id fused)` | Vamana ANN beam search (`fused = 1` outputs `TYPE_LANE_FRONTIER`) (`v0.10.0`) | `OP_VECTOR_ANN_SEARCH` (`0xCA`) |
-| `(vector-rerank-dot q_reg attr_id metric)` | Exact SIMD similarity reranking (`L2`, `COSINE`, `DOT`) over active frontier (`v0.10.0`) | `OP_VECTOR_RERANK_DOT` (`0xCB`) |
+| `i64`, `u64`, `i32`, `u32`, `f64`, `f32`, `bool`, `str`, `(decimal P S)` | **Scalar** | `R` bank (`R0..R15`) |
+| `(id "Dom")` | **Domain Node ID** | `R` bank (`u64`) |
+| `(frontier "Dom")` | **1-Bit Adaptive Frontier** | `F` bank (`F0..F15`, $W=1$) |
+| `(lane-frontier "Dom")` | **Multi-Lane Bit-Sliced Frontier** | `F` bank (`F0..F15`, $W \in \{8..64\}$) |
+| `(lane-state "Dom" T W)` | **Multi-Lane State Slab** | `V` bank (`V0..V15`, $\le 64$ B/node) |
+| `(vec "Dom" T)` | **Domain-Aligned Vector** | `V` bank (`V0..V15`) |
+| `(list T)` | **Compact / Ordered Vector** | `V` bank (`V0..V15`) |
+
+### Core SSA Grammar
+
+```scheme
+;; Top-level query with typed host parameters, immutable SSA let bindings, and terminal collect
+(query
+  (param $uid (id "User"))
+  (let ([f0 (seed "User" $uid)]
+        [f1 (walk :fwd "FOLLOWS" f0)])
+    (collect :frontier-ids "friends" f1)))
+```
+
+*(Mutable `set!` is not part of `ImpScheme` v0.11; iteration state is carried explicitly via `fixpoint` and `repeat` loop variables.)*
 
 ---
 
-## 3. Code Example: Transitive Reachability in ImpScheme
+## 3. Logical Operators & `impOps` v0.11 Lowering Map
 
-```scheme
-;; ====================================================================
-;; Transitive Reachability in ImpScheme (.impscm)
-;; ====================================================================
-(program
-  (fixpoint "FOLLOWS" 100
-    (csr-walk "FOLLOWS"))
-  (collect-bitset))
-```
-
----
-
-## 4. Automatic Vector Fusion Passes
-
-The ImpScheme compiler performs algebraic AST optimization passes before bytecode emission and register allocation.
-
-### Example: Fusing Consecutive 1-Hop Walks into `OP_CSR_WALK_2HOP`
-
-When the compiler encounters two consecutive 1-hop walks over low-multiplicity relations:
-```scheme
-(program
-  (csr-walk "ORDER_CONTAINS_PRODUCT")
-  (csr-walk "PRODUCT_HAS_TAG")
-  (collect-bitset))
-```
-
-The Stage 2 optimizer pass fuses them into a single 2-hop kernel:
-```scheme
-(program
-  (csr-walk-2hop "ORDER_CONTAINS_PRODUCT" "PRODUCT_HAS_TAG")
-  (collect-bitset))
-```
-
-Emitting `OP_CSR_WALK_2HOP` to traverse both hops without materializing an intermediate bitset.
+| ImpScheme v0.11 Form | Logical Semantics | Target `impOps` v0.11 Opcode |
+| :--- | :--- | :--- |
+| `(seed "Dom" $id)` | Anchor 1-bit frontier in domain `"Dom"` | `OP_FSEED` (`0x20`) |
+| `(walk :fwd\|:rev\|:both "REL" f ...)` | Layout-agnostic 1-hop or transitive walk | `OP_WALK` (`0x30`), `OP_WALK_FILTERED` (`0x31`), or `OP_WALK_MORSEL` (`0x35`) |
+| `(spmv :plus-times "REL" v ...)` | Semiring sparse matrix-vector multiply | `OP_SPMV` (`0x34`) |
+| `(set-union a b)` / `(set-intersect a b)` / `(set-diff a b)` | Domain-checked frontier set algebra | `OP_SET_OP` (`0x22`) |
+| `(node-filter f pred)` | Vectorized Kleene 3VL attribute filter | `OP_NODE_FILTER` (`0x44`) / `OP_FILTER_MORSEL` (`0x36`) |
+| `(collect :frontier-ids\|:frontier-bitset\|:vec\|:scalar "name" x)` | Materialize terminal query output into caller `result_buf` | `OP_COLLECT` (`0x57`) |
+| `(lane-init-seeds "Dom" seeds)` | Initialize multi-lane bit-sliced frontier | `OP_LANE_INIT_SEEDS` (`0x60`) |
+| `(lane-init-groups "Dom" pairs)` | Initialize grouped multi-lane frontier | `OP_LANE_INIT_GROUPS` (`0x61`) |
+| `(lane-walk :fwd\|:rev "REL" lf ...)` | Single-pass bit-sliced multi-lane walk (1-hop or fixpoint) | `OP_LANE_WALK` (`0x63`) |
+| `(lane-bitwise :and\|:or\|:and-not a b)` | Bit-sliced lane algebra & deny pruning | `OP_LANE_BITWISE` (`0x64`) |
+| `(lane-filter-quorum lf min-k req-mask)` | Quorum filter into 1-bit frontier | `OP_LANE_FILTER_QUORUM` (`0x65`) |
+| `(lane-reduce-and lf)` / `(lane-reduce-attr lf attr op)` | Global connectivity & per-lane attribute reductions | `OP_LANE_REDUCE_AND` (`0x66`) / `OP_LANE_REDUCE_ATTR` (`0x67`) |
+| `(ann-search "Dom" idx q top-k ...)` | Vamana ANN quantized beam search | `OP_VECTOR_ANN_SEARCH` (`0x69`) |
+| `(vector-rerank f attr q :cosine\|:l2\|:dot)` | Exact SIMD `Float32` reranking | `OP_VECTOR_RERANK` (`0x6A`) |
+| `(lane-state-walk "REL" ls ...)` | Multi-lane numeric state propagation | `OP_LANE_STATE_WALK` (`0x6C`) |
 
 ---
 
-## 5. Compiling & Executing ImpScheme
+## 4. Code Example: ReBAC Fixpoint Reachability in `ImpScheme` v0.11
 
-Using the `impulse-graph` CLI:
-
-```bash
-# 1. Compile .impscm source to canonical .impas assembly text
-impulse-graph compile reachability.impscm -o reachability.impas
-
-# 2. Assemble .impas text into binary bytecode (.impb)
-impulse-graph assemble -i reachability.impas -o reachability.impb
-
-# 3. Execute compiled bytecode program against a snapshot
-impulse-graph run --snapshot production.imps --bytecode reachability.impb
+```scheme
+;; Transitive group reachability with explicit SSA bindings and terminal count
+(query
+  (param $user (id "User"))
+  (let ([seed_u (seed "User" $user)]
+        [groups (walk :fwd "MEMBER_OF" seed_u)]
+        [all_groups (walk :fwd "GROUP_PARENT" groups :transitive*)]
+        [docs (walk :fwd "CAN_VIEW" all_groups)])
+    (collect :frontier-ids "permitted_docs" docs)))
 ```
+
+For full normative grammar and validation rules, see the `ImpScheme` specification in `impulse-graph-spec` and [Compiler Pipeline & ImpulseVM](../concepts/compiler-architecture.md).

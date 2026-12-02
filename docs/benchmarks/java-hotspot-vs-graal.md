@@ -14,8 +14,8 @@ All evaluations below were conducted on **Apple Silicon M-Series (ARM64 NEON 128
 | **1A. Full-Graph Direction-Optimizing BFS** *(Root 0, Optimized CSR+CSC Hybrid)* | `149.00 ms` | **`145.00 ms`** | **`240.29 ms`** (`1.65x` of C++20) | — | **Impulse C++20** (`145.00 ms`) / **Java 25** (`1.65x` parity) |
 | **1B. Full-Graph Parallel BFS** *(Root 613, Pre-Hoist Baseline)* | `2,476.26 ms` (`593.0 MTEPS`) | **`779.37 ms`** (`1,884.0 MTEPS`) | `3,191.67 ms` (`443.6 MTEPS`) | `3,668.51 ms` (`385.9 MTEPS`) | **Impulse C++20** (Pre-hoist baseline before `VmQueryContext` bitset reuse) |
 | **2. 2-Hop Targeted BFS Micro-Query** *(Steady-State Micro-Latency)* | N/A | — | **`2.8 µs – 4.13 µs`** | `3.7 µs` | **Java HotSpot C2** (`MethodHandle` Combinator Fusion) |
-| **3. CC (Connected Components)** *(39,681,514 Components via `OP_CC_AFFOREST`)* | **`138.69 ms`** (`10,587.3 MTEPS`) | `156.73 ms` (`9,368.6 MTEPS`) | `349.60 ms` (`4,200.1 MTEPS`) | **`311.23 ms`** (`4,717.9 MTEPS`) | **Graal JIT** (`1.12x` faster than HotSpot C2 via Union-Find loop unrolling) |
-| **4. PR (PageRank per iteration)** *(10 Iterations via `OP_MXV`)* | `2,286.45 ms` / iter | `1,940.12 ms` / iter | `1,890.30 ms` / iter | **`1,680.10 ms`** / iter | **Graal JIT** (`1.13x` faster than HotSpot C2 on float SpMV pull pass) |
+| **3. CC (Connected Components)** *(39,681,514 Components via `OP_GRAPH_KERNEL.cc_afforest`)* | **`138.69 ms`** (`10,587.3 MTEPS`) | `156.73 ms` (`9,368.6 MTEPS`) | `349.60 ms` (`4,200.1 MTEPS`) | **`311.23 ms`** (`4,717.9 MTEPS`) | **Graal JIT** (`1.12x` faster than HotSpot C2 via Union-Find loop unrolling) |
+| **4. PR (PageRank per iteration)** *(10 Iterations via `OP_SPMV`)* | `2,286.45 ms` / iter | `1,940.12 ms` / iter | `1,890.30 ms` / iter | **`1,680.10 ms`** / iter | **Graal JIT** (`1.13x` faster than HotSpot C2 on float SpMV pull pass) |
 
 !!! note
     **Why Row 1A (`240.29 ms`) is `13.3x` faster than Row 1B (`3,191.67 ms`)**:
@@ -41,7 +41,7 @@ Recording and pre-linking class metadata, `MethodHandle` combinators, and C2 JIT
 ## 3. Deployment Recommendations: HotSpot C2 vs. GraalVM JIT
 
 * **OpenJDK HotSpot C2 + Project Leyden (`-XX:AOTCache`)**: Recommended default for standard enterprise microservices, Spring Boot applications, and container deployments on both **ARM64 (Apple Silicon / AWS Graviton)** and **AMD64 (x86_64)**. Achieves **`9.75 ms`** cold snapshot load times and **`2.8 µs – 4.13 µs`** targeted multi-hop query latencies via `ImpulseMethodHandleCompiler`.
-* **Oracle GraalVM JIT (JVM Mode)**: Recommended for compute-heavy analytical batch sweeps such as full-graph **Connected Components (`OP_CC_AFFOREST`)** and **PageRank (`OP_MXV`)**, where Graal's aggressive loop unrolling and bounds-check elimination provide a **`12%–13%` throughput advantage** over HotSpot C2.
+* **Oracle GraalVM JIT (JVM Mode)**: Recommended for compute-heavy analytical batch sweeps such as full-graph **Connected Components (`OP_GRAPH_KERNEL.cc_afforest`)** and **PageRank (`OP_SPMV`)**, where Graal's aggressive loop unrolling and bounds-check elimination provide a **`12%–13%` throughput advantage** over HotSpot C2.
 
 ---
 
@@ -79,9 +79,9 @@ To re-run the `twitter-2010` Java VM benchmark suite locally:
 # 1. Full-Graph BFS Benchmark
 mvn test -pl impulse-vm -Dtest=Twitter2010BfsVmBenchmarkTest
 
-# 2. Connected Components (OP_CC_AFFOREST) Benchmark
+# 2. Connected Components (OP_GRAPH_KERNEL.cc_afforest) Benchmark
 mvn test -pl impulse-vm -Dtest=Twitter2010CcVmBenchmarkTest
 
-# 3. PageRank SIMD SpMV (OP_MXV) Benchmark
+# 3. PageRank SIMD SpMV (OP_SPMV) Benchmark
 mvn test -pl impulse-vm -Dtest=Twitter2010PrVmBenchmarkTest
 ```

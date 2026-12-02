@@ -81,24 +81,34 @@ Every Fluent query anchors to a starting **Domain** (`snap.domain("User")`), see
 
 ---
 
-## 2. Parameterized Prepared Statements (Tier 2: `ImpulseStatement` / `impulse_stmt_t`)
+## 2. Explicit-Language Auto-Cached Queries (Tier 2: `GraphContext` / `impulse_stmt_t`)
 
-For declarative `openCypher` queries, prepare a statement once and execute it repeatedly with caller-bound parameters and pre-sized scratch buffers:
+In Java/Kotlin (`v0.11+`), `GraphContext` provides explicit per-language execution (`impCypher`, `impK`, `impLog`, `impScheme`) backed by a lock-free bounded proc cache, a `Semaphore`-guarded workspace bulkhead for virtual threads, and `EAGER_STRICT` blue/green `swap(...)` (`ImpulseGraphSnapshot.prepare(String)` is deprecated):
 
-=== "Java 25 (`ImpulseStatement`)"
+=== "Java 25 (`GraphContext`)"
     ```java
-    try (ImpulseStatement stmt = snap.prepare(
-            "MATCH (u:User)-[:PURCHASED]->(p:Product) " +
-            "WHERE u.id = $userId AND p.price <= 100.0 " +
-            "RETURN p")) {
+    try (GraphContext ctx = GraphContext.open(Path.of("retail.imps"))) {
+        QueryResult res = ctx.impCypher(
+            "MATCH (u:User)-[:PURCHASED]->(p:Product) WHERE u.id = 0 RETURN p",
+            QueryParams.builder().bindNode("seed", 42L).build()
+        );
 
-        stmt.bindNode("userId", 42L);
-
-        try (RowReader rows = stmt.execute()) {
+        try (RowReader rows = res.rows()) {
             while (rows.next()) {
                 long productDenseId = rows.getNodeId(0);
             }
         }
+    }
+    ```
+
+=== "Kotlin (`ImpulseContexts`)"
+    ```kotlin
+    ImpulseContexts.withContext(Path.of("retail.imps")) { ctx ->
+        val productIds: Set<Int> = ctx.impCypher(
+            "MATCH (u:User)-[:PURCHASED]->(p:Product) WHERE u.id = 0 RETURN p"
+        ) {
+            bindNode("seed", 42L)
+        }.toBitSet().toSet()
     }
     ```
 
