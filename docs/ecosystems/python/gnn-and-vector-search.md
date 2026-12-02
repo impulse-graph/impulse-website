@@ -142,22 +142,22 @@ impulse snapshot optimize \
 
 ## 4. Two-Stage Quantized Routing, Reranking & Hybrid Graph Search
 
-Rather than maintaining a separate vector database and joining IDs over the network against a graph database, `ImpulseVM` executes **Hybrid Vector + Graph Traversals** inside one register pipeline using opcodes `0xCA` and `0xCB` (see [VM Specification §6.11.2](../../reference/spec/vm-specification.md)):
+Rather than maintaining a separate vector database and joining IDs over the network against a graph database, `ImpulseVM` executes **Hybrid Vector + Graph Traversals** inside one register pipeline using opcodes `0x69` and `0x6A` (see [VM Specification §4](../../reference/spec/vm-specification.md)):
 
 ```mermaid
 flowchart LR
-    Q["Query Vector q (Float32[D])"] --> S1["Stage 1: OP_VECTOR_ANN_SEARCH (0xCA)\nGreedy beam walk over Vamana adj_slab\nusing BQ1 / SQ8 / FP16 routing codes"]
-    S1 --> G["Multi-Hop Graph Walk & Filtering\nOP_CSR_WALK / OP_CSC_WALK / OP_LANE_CSR_WALK\n+ CEL Domain Attribute Predicates"]
-    G --> S2["Stage 2: OP_VECTOR_RERANK_DOT (0xCB)\nExact SIMD Float32 dot-product reranking\non surviving candidate BitSet / Lanes only"]
+    Q["Query Vector q (Float32[D])"] --> S1["Stage 1: OP_VECTOR_ANN_SEARCH (0x69)\nGreedy beam walk over Vamana adj_slab\nusing BQ1 / SQ8 / FP16 routing codes"]
+    S1 --> G["Multi-Hop Graph Walk & Filtering\nOP_WALK / OP_LANE_WALK\n+ CEL Domain Attribute Predicates"]
+    G --> S2["Stage 2: OP_VECTOR_RERANK (0x6A)\nExact SIMD Float32 similarity reranking\non surviving candidate Frontier / Lanes only"]
     S2 --> OUT["Top-K Ranked Candidates"]
 ```
 
-1. **Stage 1 — Compact Quantized Beam Routing (`OP_VECTOR_ANN_SEARCH` `0xCA`)**: Starts at `medoid_node_id` and traverses the Vamana `adj_slab` using compact `BQ1` ($32\times$ smaller than `float32`), `SQ8` ($4\times$ smaller), or `FP16` ($2\times$ smaller) routing codes, writing the top-$k$ seed candidates directly into a `TYPE_BITSET_HANDLE` (`0x04`) or bit-sliced `TYPE_LANE_FRONTIER` (`0x10`, when `flags & 1 != 0`).
-2. **Multi-Hop Graph Expansion & Constraints**: Walks CSR/CSC relations (e.g., `Paper -[:CITES]-> Paper`, `Compound -[:BINDS]-> Gene`, or ReBAC authorization checks) and applies in-domain CEL filters (`year >= 2022`) to prune unauthorized or structurally irrelevant candidates.
-3. **Stage 2 — Exact SIMD `Float32` Reranking (`OP_VECTOR_RERANK_DOT` `0xCB`)**: Reads full-precision `[N, D]` `float32` vectors *only* for surviving candidate nodes in the bitset/lane frontier and computes exact SIMD dot-product scores (`TYPE_FLOAT_VECTOR`).
+1. **Stage 1 — Compact Quantized Beam Routing (`OP_VECTOR_ANN_SEARCH` `0x69`)**: Starts at `medoid_node_id` and traverses the Vamana `adj_slab` using compact `BQ1` ($32\times$ smaller than `float32`), `SQ8` ($4\times$ smaller), or `FP16` ($2\times$ smaller) routing codes, writing the top-$k$ seed candidates directly into an ordered vector or multi-lane frontier in `F0..F15`.
+2. **Multi-Hop Graph Expansion & Constraints**: Walks CSR/CSC/COO relations (e.g., `Paper -[:CITES]-> Paper`, `Compound -[:BINDS]-> Gene`, or ReBAC authorization checks) and applies in-domain CEL filters (`year >= 2022`) to prune unauthorized or structurally irrelevant candidates.
+3. **Stage 2 — Exact SIMD `Float32` Reranking (`OP_VECTOR_RERANK` `0x6A`)**: Reads full-precision `[N, D]` `float32` vectors *only* for surviving candidate nodes in the frontier and computes exact SIMD similarity scores (`L2`, `COSINE`, `DOT`).
 
-!!! note "SDK Support for `0xCA` / `0xCB`"
-    In `v0.10.0`, embedded Vamana search and two-stage reranking are exposed natively in C++20 (`DomainView::vectorSearch`, `MultiLaneBuilder::fromConceptVectors`, `QueryBuilder::vectorAnnSearch` / `vectorRerankDot` — see [C-ABI & C++20 Reference](../../reference/c-abi.md#51-multi-lane-bit-sliced-hybrid-vector-fluent-apis-v0100)) and Rust (`SnapshotReader::vamana_ann_search` — see [Rust Crate Reference](../../reference/rust-api.md#41-vamana-ann-graph-index-construction-permutation-two-stage-search-vamana-module-v0100)), as well as via `.impas` / `.impb` bytecode in `impulse run`. High-level Python wrapper methods on `impulse_graph.DomainView` for `0xCA`/`0xCB` are planned; Python workflows today build and benchmark Vamana snapshots via `impulse` CLI and access `[N, D]` embedding columns zero-copy via `Snapshot.get_attribute_array`.
+!!! note "SDK Support for `0x69` / `0x6A`"
+    Embedded Vamana search and two-stage reranking are exposed natively in C++20 (`DomainView::vectorSearch`, `MultiLaneBuilder::fromConceptVectors`, `QueryBuilder::vectorAnnSearch` / `vectorRerankDot` — see [C-ABI & C++20 Reference](../../reference/c-abi.md)) and Rust (`SnapshotReader::vamana_ann_search` — see [Rust Crate Reference](../../reference/rust-api.md)), as well as via `.impas` / `.impb` bytecode in `impulse run`. High-level Python wrapper methods on `impulse_graph.DomainView` for `0x69`/`0x6A` are planned; Python workflows today build and benchmark Vamana snapshots via `impulse` CLI and access `[N, D]` embedding columns zero-copy via `Snapshot.get_attribute_array`.
 
 ### Benchmarking Recall, Quantization Tiers & Latency (`impulse bench-vector`)
 

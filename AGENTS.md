@@ -20,14 +20,14 @@ It fills a critical missing gap in the open-source software ecosystem by acting 
 | Category | Canonical Term | Usage & Guidelines | Legacy Terms (RETIRED) |
 | :--- | :--- | :--- | :--- |
 | **Official Project Name** | **Impulse Graph Engine** | Use in titles, documentation, READMEs, and organization overview (`impulse-graph`). | `abac-engine`, `impulse-engine` |
-| **Binary Snapshot Format** | **Impulse Binary Snapshot Format** (`.imps`) | Refers to the physical C-ABI binary file format specification (Version 0.10.0). File extension is strictly `.imps`. | `Snapshot File v2.3`, `v2.4 format` |
+| **Binary Snapshot Format** | **Impulse Binary Snapshot Format** (`.imps`) | Refers to the physical C-ABI binary file format specification (Version 0.11.0, `0x000B`, with dedicated 128B-aligned COO arrays). File extension is strictly `.imps`. | `Snapshot File v2.3`, `v2.4 format` |
 | **Snapshot Data Structure** | **Impulse Graph Snapshot** | The read-only, memory-mapped in-memory representation of an immutable `.imps` file (`ImpulseGraphSnapshot`). | `Impulse Snapshot`, `Snapshot File` |
-| **Execution Core / VM** | **Impulse VM** (`ImpulseVM`) | The bytecode Virtual Machine engine executing `impOps` bytecode instructions. | `Impulse VM Engine`, `Impulse Core Engine` |
-| **Bytecode Instruction Set** | **`impOps`** | The formal instruction set architecture and binary opcode specifications (opcodes `0x01`..`0x6A`). | `impulse opcodes`, `vm instructions` |
+| **Execution Core / VM** | **Impulse VM** (`ImpulseVM`) | The register-based bytecode Virtual Machine engine executing `impOps` v0.11 bytecode (`R0..R15`, `F0..F15`, `V0..V15`, 256B hot frame). | `Impulse VM Engine`, `Impulse Core Engine` |
+| **Bytecode Instruction Set** | **`impOps`** | The formal v0.11 instruction set architecture (78 active opcodes + `0xFF` extension payload, 452 subops, 32B `.impb` v11 container). | `impulse opcodes`, `vm instructions` |
 | **Array & Vector DSL** | **ImpK** (`.impk`) | Primary user frontend DSL for GraphBLAS matrix math, PageRank, connected components, and SIMD vector operations. | `Impulse Vector DSL` |
 | **Datalog Logic DSL** | **ImpLog** (`.implog`) | Primary user frontend DSL for declarative Datalog logic rules, ReBAC authorizations, and transitive reachability. | `Impulse Datalog` |
 | **Compiler IR & Macro DSL** | **ImpScheme** (`.impscm`) | Universal Compiler Intermediate Representation (IR) & Low-Level Macro Extension Target. Homoiconic S-Expression AST compiler bus between frontends (`ImpK`, `ImpLog`) and `impOps` emitter. | `ImpScm`, `Impulse IR` |
-| **Assembly Text Format** | **ImpAsm** (`.impas`) | Human-readable text assembly format representing `ImpulseVM` registers (`R0`..`R63`). | `Impulse Assembly` |
+| **Assembly Text Format** | **ImpAsm** (`.impas`) | Human-readable text assembly format representing `ImpulseVM` 3-bank registers (`R0..R15`, `F0..F15`, `V0..V15`). | `Impulse Assembly` |
 
 ---
 
@@ -37,18 +37,19 @@ The ecosystem is partitioned into specialized repositories located at `~/impulse
 
 | Repository Name | Role & Description | Primary Tech Stack | Primary Directory |
 | :--- | :--- | :--- | :--- |
-| **`impulse-graph-spec`** | **Binary Snapshot Specification & Test Vectors**. Canonical C-ABI Binary Snapshot v0.10.0 normative format specification (`docs/FORMAT_SPECIFICATION.md`), opcode contracts, and compliance test vectors (`tc01`..`tc37`, `vm-impas/`). | Markdown, Python | `~/impulse/impulse-graph-spec/` |
-| **`impulse-graph-core`** | **Core Engine Kernel, CLI Tooling & FFI Bindings**. Contains the C++20 zero-copy memory-mapped kernel (`impulse-cpp`), Rust core engine crate (`impulse-rust`), standalone CLI & developer tooling (`impulse-cli`), and multi-language FFI bindings (Python, C#, Go, Node.js). | C++20, Rust, Python, C#, Go, Node.js | `~/impulse/impulse-graph-core/` |
-| **`impulse-graph-java`** | **Java 21 LTS & Java 22+ Core Engine**. Standalone dual-target Java 21 LTS (preview) and Java 22+ / Java 25 LTS (standard) Foreign Function & Memory (FFM) off-heap snapshot engine & Impulse VM interpreter (`impulse-api`, `impulse-core`, `impulse-spec`, `impulse-storage`, `impulse-vm`, `impulse-compiler`, `impulse-builder`). | Java 21 LTS / Java 22+ (FFM/Vector API), Maven | `~/impulse/impulse-graph-java/` |
-| **`impulse-ocaml`** | **Normative Reference Engine & Formal Oracle**. Pure functional OCaml reference implementation of the `ImpulseVM` ISA and `ICTX` v1 deterministic state hash. | OCaml, Dune | `~/impulse/impulse-ocaml/` |
-| **`impulse-verification`** | **Polyglot Verification & Differential Fuzzing Suite**. Four-way polyglot validation suite (`tools/four_way_validation.py`), contract-guided differential fuzzer (`tools/fuzz_vm_contracts.py`), and cross-compiler parity harness (`tools/cross_compiler_parity.py`). | Python, Java | `~/impulse/impulse-verification/` |
-| **`impulse-benchmarks`** | **Performance & Macro Benchmark Suite**. Reproducible benchmark harnesses comparing Impulse Graph against Neo4j, NetworkX, PyTorch Geometric, MATPOWER, and OpenFGA. | Java (JMH), C++ (Google Bench), Python | `~/impulse/impulse-benchmarks/` |
+| **`impulse-graph-spec`** | **Layer 0 — Binary Snapshot Specification & Test Vectors**. Canonical C-ABI Binary Snapshot v0.9.0 normative format specification (`docs/FORMAT_SPECIFICATION.md`), opcode contract catalog (`opcodes.json`), and compliance test vectors (`tc01`..`tc37`, `vm-impas/`). Zero downstream dependencies. | Markdown, Python | `~/impulse/impulse-graph-spec/` |
+| **`impulse-graph-core`** | **Layer 1 — Core Engine Kernel, CLI Tooling & FFI Bindings**. Contains the C++20 zero-copy memory-mapped kernel (`impulse-cpp`), Rust core engine crate (`impulse-rust`), standalone CLI & developer tooling (`impulse-cli`), multi-language FFI bindings (`impulse-python`, `impulse-dotnet`, `impulse-go`, `impulse-node`), and pinned `spec/` submodule. | C++20, Rust, Python, C#, Go, Node.js | `~/impulse/impulse-graph-core/` |
+| **`impulse-graph-java`** | **Layer 1 — Java 21 LTS & Java 22+ Core Engine**. Standalone dual-target Java 21 LTS (preview) and Java 22+ / Java 25 LTS (standard) Foreign Function & Memory (FFM) off-heap snapshot engine & Impulse VM interpreter (`impulse-api`, `impulse-core`, `impulse-spec`, `impulse-storage`, `impulse-vm`, `impulse-compiler`, `impulse-builder`), and pinned `spec/` submodule. | Java 21 LTS / Java 22+ (FFM/Vector API), Maven | `~/impulse/impulse-graph-java/` |
+| **`impulse-ocaml`** | **Layer 1 — Normative Reference Engine & Formal Oracle**. Pure functional OCaml reference implementation of the `ImpulseVM` ISA and ICTX v1 deterministic state hash, with pinned `spec/` submodule. | OCaml, Dune | `~/impulse/impulse-ocaml/` |
+| **`impulse-verification`** | **Layer 2 — Polyglot Verification & Differential Fuzzing Suite**. Houses the Four-Way Polyglot Validation Suite (`tools/four_way_validation.py`), contract-guided differential fuzzer (`tools/fuzz_vm_contracts.py`), cross-compiler parity harness (`tools/cross_compiler_parity.py`), and cross-engine integration tests, with pinned `spec/` submodule. | Python, Java | `~/impulse/impulse-verification/` |
+| **`impulse-benchmarks`** | **Layer 2 — Performance & Macro Benchmark Suite**. Reproducible benchmark harnesses comparing Impulse Graph against Neo4j, NetworkX, PyTorch Geometric, MATPOWER, and OpenFGA. | Java (JMH), C++ (Google Bench), Python | `~/impulse/impulse-benchmarks/` |
 | **`impulse-website`** | **Documentation Portal & Landing Page**. Official documentation site (`docs.impulsegraph.io`) built with Material for MkDocs. | Markdown, MkDocs Material, YAML | `~/impulse/impulse-website/` |
-| **`impulse-platform`** | **Enterprise Cloud Infrastructure**. Standalone Spring Boot gRPC server, Kafka WAL ingestion, GCS/S3 cloud snapshot sync, Kubernetes leader election, and RocksDB local persistence. | Java 25, Spring Boot, K8s, Kafka | `~/impulse/impulse-platform/` |
-| **`impulse-powergrid`** | **Showcase**: Real-time electrical power grid stability engine, IEC 61970 CIM XML compiler, 60Hz PMU stream consumer, SIMD island detector, and 10,000 parallel N-1 contingency simulator. | C++20, Java, Python | `~/impulse/impulse-powergrid/` |
-| **`impulse-gnn`** | **Showcase**: Python PyTorch / PyG zero-copy `mmap` tensor integration and native SIMD C++ neighborhood sampler (`torch.ops.impulse.sample_neighbors`). | Python, PyTorch, C++20 | `~/impulse/impulse-gnn/` |
-| **`impulse-authz`** | **Showcase**: Sub-microsecond Relationship-Based Access Control (ReBAC / Zanzibar) fine-grained authorization server with live Debezium CDC sync. | Java 25, gRPC, Debezium | `~/impulse/impulse-authz/` |
+| **`impulse-platform`** | **Layer 2 — Enterprise Cloud Infrastructure**. Standalone Spring Boot gRPC server, Kafka WAL ingestion, GCS/S3 cloud snapshot sync, Kubernetes leader election, and RocksDB local persistence. | Java 25, Spring Boot, K8s, Kafka | `~/impulse/impulse-platform/` |
+| **`impulse-powergrid`** | **Layer 2 — Showcase**: Real-time electrical power grid stability engine, IEC 61970 CIM XML compiler, 60Hz PMU stream consumer, SIMD island detector, and 10,000 parallel N-1 contingency simulator. | C++20, Java, Python | `~/impulse/impulse-powergrid/` |
+| **`impulse-gnn`** | **Layer 2 — Showcase**: Python PyTorch / PyG zero-copy `mmap` tensor integration and native SIMD C++ neighborhood sampler (`torch.ops.impulse.sample_neighbors`). | Python, PyTorch, C++20 | `~/impulse/impulse-gnn/` |
+| **`impulse-authz`** | **Layer 2 — Showcase**: Sub-microsecond Relationship-Based Access Control (ReBAC / Zanzibar) fine-grained authorization server with live Debezium CDC sync. | Java 25, gRPC, Debezium | `~/impulse/impulse-authz/` |
 | **`.github`** | **Organization Governance**. Organization README profile, issue/PR templates, `SECURITY.md`, and shared workflow actions. | Markdown, GitHub Actions | `~/impulse/.github/` |
+| **`impulse-graph-tooling`** | **[ARCHIVED]** Consolidated into `impulse-graph-core/impulse-cli/`. | Archived | `~/impulse/impulse-graph-tooling/` |
 
 ---
 
@@ -56,9 +57,9 @@ The ecosystem is partitioned into specialized repositories located at `~/impulse
 
 When modifying or implementing code across any repository in `~/impulse/`, enforce the following architectural rules:
 
-### 3.1 C-ABI Binary Snapshot Specification v0.10.0
-* **Header Baseline**: Fixed 4KB Page 0 with 64-byte active baseline, magic `0x494D5053` (`IMPS`), 16-bit version `0x000A` (`10`).
-* **Section 2 Shared String Table**: Single global string pool for node/edge relation names, domain catalog, and string attributes.
+### 3.1 C-ABI Binary Snapshot Specification v0.11.0
+* **Header Baseline**: Fixed 4KB Page 0 with 64-byte active baseline, magic `0x494D5053` (`IMPS`), 16-bit version `0x000B` (`11`, backward-compatible reader for `0x0009` and `0x000A`).
+* **Section 2 Shared String Table & Dedicated COO**: Single global string pool for node/edge relation names, domain catalog, and string attributes; 192-byte relation directory entries in v0.11 adding dedicated 128B-aligned COO source/target/edge-id arrays (`coo_order` flags).
 * **Hardware Alignment**: 128-byte alignment across all offset sections for AVX-512 vector units, GPU warp coalescing (NVIDIA GPUDirect Storage `cuFile`), and TPU vector tiles.
 * **Single-Pass Cloud S3 Streaming Write**: `SnapshotWriter` streams binary files direct to cloud object storage (Amazon S3, Google Cloud Storage) in $O(\text{chunk})$ physical RAM footprint without requiring random file seeks.
 
@@ -95,7 +96,7 @@ When modifying or implementing code across any repository in `~/impulse/`, enfor
 ### 3.9 Test-First Opcode Specification & Coverage Mandate
 * **Test-Driven Bytecode Specification**: When introducing new `impOps` opcodes or ISA extensions, test vectors in `impulse-graph-spec/test-vectors/vm-impas/` MUST be defined first (or alongside the opcode specification) before runtime implementation.
 * **Positive & Negative Test Vector Mandate**: Every defined opcode MUST have both **Positive Test Vectors** (verifying expected status `IMPULSE_VM_OK`, correct register outputs, and status flags) and **Negative Test Vectors** (verifying graceful error status codes, bounds checking, `OP_THROW`, or `OP_ASSERT` failure traps).
-* **Opcode Test Coverage & Multi-File Threshold**: The `run_vm_asm_suite.py` test harness enforces **100% Opcode Test Coverage**. Every defined opcode (`0x00`..`0x72`) MUST appear in **at least 2 distinct test files** in `impulse-graph-spec/test-vectors/vm-impas/`. Build/test pipelines will reject any PR if an opcode has 0 test files or fails the multi-file appearance threshold.
+* **Opcode Test Coverage & Multi-File Threshold**: The `run_vm_asm_suite.py --check-coverage` test harness enforces **100% Opcode & Subop Coverage** across all 78 active opcodes + `0xFF` extension payload and all 452 subops in `impulse-graph-spec/test-vectors/vm-impas/`. Build/test pipelines reject any PR if an opcode or subop has zero coverage.
 
 ### 3.10 Multi-Frontend Compiler Suite & DSL Architectural Positioning
 * **ImpK (`.impk`)**: Primary User Frontend DSL for GraphBLAS matrix mathematics, PageRank, connected components, and SIMD vector operations.
@@ -157,7 +158,7 @@ $$\text{Pipeline} = \text{Anchor}(D_0, F_0, S_0) \gg= T_1 \gg= T_2 \dots \gg= T_
 * **Failure Classification of Imperative Substitutes**: Falling back to manual imperative client-side loops or iterative buffer lookups is considered an architectural failure.
 * **Honest Engine Capability Reporting**: If a requested traversal feature, state projection expression, or query capability is not yet implemented end-to-end in the current engine/VM runtime, AI agents MUST directly, explicitly, and honestly state that **it is not currently possible given engine functionality**, rather than fabricating imperative workarounds as a substitute.
 ### 3.17 Official Tooling Mandate for Snapshot Generation
-* **Strict Usage of `impulse-cli`**: When building or regenerating `.imps` zero-copy binary snapshot files from datasets, AI agents MUST exclusively use the official `impulse-graph-core/impulse-cli` CLI utilities (e.g., `impulse build`, `impulse generate`). 
+* **Strict Usage of `impulse-cli`**: When building or regenerating `.imps` zero-copy binary snapshot files from datasets, AI agents MUST exclusively use the official `impulse-graph-core/impulse-cli` CLI utilities (e.g., `impulse-graph build`, `impulse-graph generate`). 
 * **Prohibition of Ad-hoc Generators**: Agents MUST NEVER use ad-hoc Python, C++, or shell scripts to directly write or manipulate the binary bytes of `.imps` files, as this leads to corrupted string pools, missing auxiliary sections (like CSC), and `BufferOverflow` crashes in the `impulse inspect` tool.
 
 ### 3.18 Four-Way Polyglot VM Parity, Strict Output Identity & Test Vector Integrity
@@ -169,6 +170,20 @@ $$\text{Pipeline} = \text{Anchor}(D_0, F_0, S_0) \gg= T_1 \gg= T_2 \dots \gg= T_
 * **100% Identical Output Mandate**: All engines MUST produce 100% bitwise/state-identical outputs across all register values (`R0`..`R63`), status codes (`IMPULSE_VM_OK`, error codes), program counters (`PC`), and condition flags (`ZF`, `ST`).
 * **Test Vector Immutability & Spec Fidelity**: AI agents MUST NOT edit existing test vectors in `test-vectors/vm-impas/` unless they are demonstrably and logically flawed compared to the normative specification. Existing test vectors represent immutable historical invariants.
 * **Test-Driven Development (TDD) for New Features & Bugs**: When uncovering unhandled edge cases, opcode behavioral nuances, or newly discovered implementation bugs, AI agents MUST add **NEW test vectors** (e.g. `tdd_*.impas`, `cov_*.impas`) rather than altering existing tests. Follow TDD principles by authoring the failing test vector first, verifying the mismatch across the engines, and implementing the engine fix to achieve 100% polyglot consensus.
+
+### 3.19 Zero-Allocation & Zero-Autoboxing VM Hot-Path Mandate
+* **Zero Heap Allocations in Opcode Handlers**: VM opcode handler classes (`VmHandlers`, `VmMultiLaneHandlers`, `ShaderOps`, `VmLaneFrontier`, `ImpulseMethodHandleCompiler.executeDecoded`, and their C++/Rust counterparts) MUST execute with **zero heap allocations** (`new`, `newarray`, `anewarray`, `multianewarray`, `Arrays.copyOf`, `ArrayList`, `HashMap`, `HashSet`) on all non-exceptional hot paths.
+* **Zero Primitive Autoboxing**: Opcode handlers MUST NOT trigger primitive autoboxing (`Integer.valueOf`, `Long.valueOf`, `Double.valueOf`, `Float.valueOf`, `Boolean.valueOf`) when storing or passing register values, constants, or final scalar results (`VmQueryContext.setFinalResultDouble` / `setFinalResultLong` / `setFinalResultInt`).
+* **Mandatory Pooling via `VmQueryContext`**: All intermediate vectors, bitsets, multi-lane frontiers, and scratch buffers MUST be acquired from the thread-local pools on `VmQueryContext` (`acquireBitset`, `acquireIntVector`, `acquireFloatVector`, `acquireDoubleVector`, `acquireLongVector`, `acquireLaneFrontier`, `scratchInt`, `scratchLong`, `scratchFloat`, `acquireThreadLocalBfsScratch`).
+* **Automated Bytecode Linter Enforcement**: Any modification to Java VM opcode handlers MUST pass both `python3 scripts/measure_java_vm_coverage.py` and `VmInvariantsAndCoverageTest#testZeroHotPathOpcodeBytecodeAllocationsAndAutoboxing`, which inspect compiled `.class` bytecode via `javap -c` and fail immediately if any hot-path allocation or autoboxing instruction is introduced.
+
+### 3.20 Core Engine Non-Negotiable Invariants & 4-Stage Lifecycle Contract
+* **Lifecycle 1 — `.imps` Open (Mmap-and-Go)**: Opening/adapting an `.imps` snapshot MUST be $O(\text{domains} + \text{relations} + \text{attributes})$ time (`< 2 ms`) and heap. Validate Page 0 header (magic, version, `128B` alignment, `file_size`, optional checksum/signature) and ALL structural metadata/segment bounds/widths (`nodeIdWidth ∈ {2,4,8}`, `edgeIndexWidth ∈ {4,8}`) eagerly at open time; fail fast with `INVALID_SNAPSHOT` / `OUT_OF_BOUNDS`. **NEVER** copy CSR, CSC, attribute payload bytes, or key catalogs onto the Java/C++ heap, **NEVER** fabricate `domainCards` or `fallbackId`s, and **NEVER** silently zero-pad truncated segments.
+* **Lifecycle 2 — Query Stage 1 (Snapshot-Agnostic)**: Frontends (`openCypher`, `ImpK`, `ImpLog`, `ImpScheme`) lower to a validated, normalized, snapshot-agnostic `QueryObject`.
+* **Lifecycle 3 — Query Stage 2 (Bind & Deterministic Two-Buffer Plan)**: Binding resolves domain/relation/attribute IDs, **fails fast at bind time** if any required topology (`hasCsr`, `hasCsc`) or attribute is absent (`MISSING_TOPOLOGY`), validates `.impb` bytecode **once**, and deterministically computes `(scratchBytes, resultBytes)` via `planMemory` / `impulse_vm_plan_memory_v11`.
+* **Lifecycle 4 — Execution & Blue/Green Swap**: Caller supplies two buffers (`scratch_buf` and `result_buf`). The VM has **zero capability to synthesize CSC, COO, or CST** — reverse/undirected ops on `!hasCsc` fail immediately with `IMPULSE_VM_ERR_MISSING_TOPOLOGY`. Shared snapshot views and compiled programs are strictly immutable/thread-safe. On blue/green swap, open `S_green` (Lifecycle 1), re-bind Stage 1 `QueryObject`s to `S_green` (Lifecycle 3), atomically swap active references, and drain/close `S_blue`.
+* **Single Off-Heap Execution Path**: Production VM opcodes read exclusively from off-heap `MemorySegment`s (Java) / `const uint8_t*` pointers (C++). Test-only fixture builders pack CSR (and CSC *only* when explicitly requested via `hasCsc=true`) into off-heap memory at fixture construction time.
+* **Mechanical Gate**: Every change to VM runtime or snapshot adapters MUST pass `python3 impulse-verification-v11/tools/check_engine_invariants.py` and `.agents/rules/engine_invariants.md`.
 
 ---
 

@@ -77,17 +77,17 @@ By compiling the grid topology (`Bus` domain and `Branch` CSR arrays + electrica
 
 Every simulation output was verified against independent third-party **PYPOWER** and **NetworkX** (`networkx.bridges()`) runs, achieving a **100.00% exact topological match** (`561` islanding outages on PEGASE 1354 and `778` on PEGASE 2869).
 
-### 64-Way Bit-Sliced Multi-Lane Contingency Screening (v0.10.0: `0xC0..0xC7`)
+### 64-Way Bit-Sliced Multi-Lane Contingency Screening (`0x60`–`0x67`)
 
-While the `v0.10.0` SIMD island detector evaluates one contingency per BFS pass, the **`v0.10.0` Multi-Lane Bit-Sliced Execution** extension (`0xC0..0xC9`) packs **64 independent $N-1$ or $N-2$ branch outage scenarios** into a single 64-bit word per bus (`TYPE_LANE_FRONTIER` = `0x10`, where bit $b \in [0..63]$ represents scenario $b$):
+While the baseline SIMD island detector evaluates one contingency per BFS pass, **Multi-Lane Bit-Sliced Execution (`0x60`–`0x67`)** packs **64 independent $N-1$ or $N-2$ branch outage scenarios** into a single 64-bit word per bus (bit $b \in [0..63]$ represents scenario $b$):
 
-1. **`OP_LANE_INIT_SEEDS` (`0xC0`) & `OP_LANE_SET_EDGE_MASK` (`0xC2`)**: Seeds the baseline component root bus(es) with `active_mask = 0xFFFFFFFFFFFFFFFF` across all 64 lanes and populates `branch_trip_mask[br]` (setting bit $b = 1$ if branch `br` is tripped in scenario $b$, or setting both `branch_trip_mask[i] = active_mask` and `branch_trip_mask[j_base + b] = (1ULL << b)` for 64 simultaneous $N-2$ pairs $(i, j_0 \dots j_{63})$).
-2. **`OP_LANE_CSR_WALK` (`0xC3`)**: Advances all 64 contingency wavefronts in lockstep during a **single CSR adjacency scan** via `uint64_t new_bits = (u_mask & ~trip_mask[br]) & ~visited[v]`, amortizing CSR memory reads and branch prediction overhead by up to $64\times$.
-3. **`OP_LANE_REDUCE_AND` (`0xC7`)**: Fuses the end-of-wave bitwise `AND` reduction (`all_reached &= visited[u]`) and scratch zeroing pass into a single linear sweep, returning a 64-bit islanding bitmask `active_mask & ~all_reached` where bit $b = 1$ iff contingency lane $b$ disconnected the grid.
+1. **`OP_LANE_INIT_SEEDS` (`0x60`) & Edge Trip Masks**: Seeds the baseline component root bus(es) with `active_mask = 0xFFFFFFFFFFFFFFFF` across all 64 lanes and populates `branch_trip_mask[br]` (setting bit $b = 1$ if branch `br` is tripped in scenario $b$, or setting both `branch_trip_mask[i] = active_mask` and `branch_trip_mask[j_base + b] = (1ULL << b)` for 64 simultaneous $N-2$ pairs $(i, j_0 \dots j_{63})$).
+2. **`OP_LANE_WALK` (`0x63`)**: Advances all 64 contingency wavefronts in lockstep during a **single CSR adjacency scan** via `uint64_t new_bits = (u_mask & ~trip_mask[br]) & ~visited[v]`, amortizing CSR memory reads and branch prediction overhead by up to $64\times$.
+3. **`OP_LANE_REDUCE_AND` (`0x66`)**: Fuses the end-of-wave bitwise `AND` reduction (`all_reached &= visited[u]`) and scratch zeroing pass into a single linear sweep, returning a 64-bit islanding bitmask `active_mask & ~all_reached` where bit $b = 1$ iff contingency lane $b$ disconnected the grid.
 
 Empirical results from [`poc_64way_bench.cpp`](https://github.com/impulse-graph/impulse-powergrid/blob/feat/poc-64way-bit-parallel-bench/src/poc_64way_bench.cpp) on `case1354pegase.imps` ($|V| = 1,354$ buses, $|E| = 1,991$ branches, 100% bitwise parity with baseline):
 
-| Workload (`case1354pegase.imps`) | Execution Mode | 1-Way Zero-Alloc BFS | 64-Way Bit-Parallel (`0xC0..0xC7`) | 64-Way Throughput | Speedup & Verification |
+| Workload (`case1354pegase.imps`) | Execution Mode | 1-Way Zero-Alloc BFS | 64-Way Bit-Parallel (`0x60`–`0x67`) | 64-Way Throughput | Speedup & Verification |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Workload 1: $N-1$ Single-Line Outages** (`1,991` contingencies) | 1 Thread | `7.270 ms` (`273,873 /s`) | **`0.274 ms`** | **`7,259,799 contingencies/s`** | **`26.51x`** vs. Zero-Alloc (**`35.54x`** vs. Baseline; `561` critical branches) |
 | **Workload 2: $N-2$ Double-Line Outages** (`378,100` pairs, Top-200) | 1 Thread | `1,354.52 ms` (`279,139 pairs/s`) | **`30.41 ms`** | **`12,434,824 pairs/s`** | **`44.55x`** vs. 1-Thread Zero-Alloc (`194,329` critical pairs) |
