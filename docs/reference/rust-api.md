@@ -18,11 +18,11 @@ impulse-graph = "0.10"
 | :--- | :--- |
 | **`reader`** | `SnapshotReader` (`open`, `domain_count`, `relation_count`, `is_reachable`, `get_row_offsets`, `get_col_indices`, `get_neighbors`, `get_attribute_data`, `index_entries`, `parse_vamana_header`, `vamana_ann_search`) |
 | **`traversal`** | `Traversal`, `TraversalStep`, `StepDirection` |
-| **`writer`** | `SnapshotWriter` (`new`, `add_domain`, `set_domain_dense_id_width`, `add_relation`, `set_relation_coo_v11`, `add_attribute_to_relation`, `add_attribute_to_domain`, `add_index`, `add_vamana_index`, `add_built_vamana_index`, `finalize`) |
+| **`writer`** | `SnapshotWriter` (`new`, `add_domain`, `set_domain_dense_id_width`, `add_relation`, `set_relation_coo`, `set_relation_coo_sources`, `add_attribute_to_relation`, `add_attribute_to_domain`, `add_index`, `add_vamana_index`, `add_built_vamana_index`, `finalize`) |
 | **`vamana`** | `VamanaBuildConfig`, `BuiltVamanaIndex` (`VamanaArtifact`), `build_vamana_index`, `permute_vamana_index`, `compute_vamana_bfs_order`, `vamana_ann_search`, `brute_force_ann_search`, `evaluate_ann_quality` |
 | **`spec`** | `SnapshotHeader`, `KeyType`, `BaseDataType`, `EncodingType`, `ImpulseError`, `IMPULSE_MAGIC`, `IMP_INDEX_VAMANA_ANN` (`0x08`), `VamanaHeader`, `VamanaMetric`, `VamanaQuantType`, `VAMANA_MAGIC` |
 | **`simd`** | SIMD dot product, elementwise sum/scale/mul, and sorted `u32` slice intersection |
-| **`ffi`** | Raw `extern "C"` bindings to `impulse_graph.h` and `impulse_vm_v11.h` (`VmWorkspace` / `impulse_vm_execute_v11` / `impulse_vm_plan_memory`) |
+| **`ffi`** | Raw `extern "C"` bindings to `impulse_graph.h` and `impulse_vm.h` (`VmWorkspace` / `impulse_vm_execute` / `impulse_vm_plan_memory`) |
 
 ---
 

@@ -51,7 +51,7 @@ Any violation fails fast at open time with `IMPULSE_ERR_INVALID_ARGUMENT`.
 
 ## 2. `ImpulseVM` v0.11 ISA (`DECIMAL64` Opcodes & Semantics)
 
-With `DECIMAL64` enabled, the `impOps` v0.11 catalog comprises **80 active opcodes + `0xFF` (`OP_EXTENSION_PAYLOAD`)** and **486 active subops (487 total)**.
+With `DECIMAL64` enabled, the `impOps` v0.11 catalog comprises **80 active opcodes + `0xFF` (`OP_EXTENSION_PAYLOAD`)** and **493 active subops (494 total)**.
 
 ### 2.1 `0x15 OP_SCALAR_DECIMAL_ALU` (Pillar 1, 16 Subops)
 

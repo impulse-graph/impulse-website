@@ -192,25 +192,19 @@ Standard 1-bit frontiers (`F0..F15`, $W=1$) collapse all seed nodes into a singl
     * **`OP_LANE_REDUCE_ATTR` (`0x67` / `.reducePerLane(...)`)**: Single-pass reduction of a scalar attribute into $K$ per-lane accumulators (`SUM`, `MIN`, `MAX`, `COUNT`).
     * **`OP_LANE_STATE_*` (`0x6B`–`0x6E`)**: Cache-line-capped 2D AoS multi-lane numeric state slabs (`f32`/`f64`, $\le 64$ B/node) for batched shortest-path and multi-source numeric propagation.
 
-```cpp
-#include "impulse_vm_fluent.hpp"
-
-using namespace impulse::vm;
-SnapshotView snap(raw_snapshot);
-
+```java
 // Evaluate a 10-gene oncology panel (8 tumor drivers + 2 cardiac safety genes) in one 16-bit pass:
 MultiLaneResult panel = snap.domain("Gene").multiLane()
-    .fromKeys({"BRCA1", "BRCA2", "EGFR", "MYC", "KRAS", "PIK3CA", "BRAF", "ERBB2",
-               "KCNH2_SAFE", "SCN5A_SAFE"})
+    .fromKeys(List.of("BRCA1", "BRCA2", "EGFR", "MYC", "KRAS", "PIK3CA", "BRAF", "ERBB2",
+                      "KCNH2_SAFE", "SCN5A_SAFE"))
     .out("INTERACTS_GiG")
-    .pruneHubs(/*max_degree=*/ 500, /*min_quorum=*/ 2)
+    .pruneHubs(/*maxDegree=*/ 500, /*minQuorum=*/ 2)
     .in("BINDS_CbG")
-    .mustHitAtLeast(5, {"BRCA1", "BRCA2", "EGFR", "MYC", "KRAS", "PIK3CA", "BRAF", "ERBB2"})
-    .mustAvoidAll({"KCNH2_SAFE", "SCN5A_SAFE"})
+    .mustHitAtLeast(5, List.of("BRCA1", "BRCA2", "EGFR", "MYC", "KRAS", "PIK3CA", "BRAF", "ERBB2"))
+    .mustAvoidAll(List.of("KCNH2_SAFE", "SCN5A_SAFE"))
     .collect();
 
-auto multi_target_drugs = panel.keysWithQuorum(5);
-auto two_drug_cocktails = panel.findSetCoverPairs(0x00FFULL);
+List<String> multiTargetDrugs = panel.keysWithQuorum(5);
 ```
 
 ### 4.2 Empirical Width-Scaling Throughput (`MultiLaneVmBenchmarkTest`, Java 25 VM)
@@ -240,33 +234,12 @@ For GraphRAG, biomedical knowledge graphs, and semantic entity retrieval, Impuls
 3. **Multi-Hop Graph Walk, Quorum Bridge & Exact SIMD Reranking (`OP_VECTOR_RERANK` `0x6A`)**:
     * After expanding the vector seeds across symbolic graph relations (`OP_LANE_WALK` `0x63`), pruning high-degree hubs (`OP_LANE_BITWISE` `0x64`), and filtering for multi-concept bridge nodes (`OP_LANE_FILTER_QUORUM` `0x65`), `OP_VECTOR_RERANK` (`0x6A`) computes exact hardware-SIMD similarity (`L2`, `COSINE`, `DOT`) over the 128-byte-aligned `FLOAT32` SoA vector attribute for only the surviving frontier nodes.
 
-```cpp
-#include "impulse_vm_fluent.hpp"
-
-using namespace impulse::vm;
-SnapshotView snap(raw_snapshot);
-
+```java
 // 1. Single-lane Vamana ANN seed -> 2-hop graph expansion -> exact SIMD vector reranking:
-std::vector<uint64_t> ranked_compounds = snap.domain("Disease")
-    .vectorSearch("disease_embedding_vamana", query_embedding, /*top_k=*/ 16)
+List<Long> rankedCompounds = snap.domain("Disease")
+    .vectorSearch("disease_embedding_vamana", queryEmbedding, /*topK=*/ 16)
     .out("ASSOCIATES_DaG")
     .in("BINDS_CbG")
-    .rerank(compound_target_embedding, "compound_embedding", /*metric=COSINE*/ 1)
-    .collect();
-
-// 2. Multi-concept Vector + Group Steiner Tree extraction for GraphRAG:
-SteinerSubgraph rag_subgraph = snap.domain("Entity").multiLane()
-    .fromConceptVectors(
-        "entity_embedding_vamana",
-        {
-            {"GLP1_Agonist", glp1_embedding},
-            {"mTOR_Pathway", mtor_embedding},
-            {"Diabetic_Nephropathy", nephropathy_embedding}
-        },
-        /*hits_per_concept=*/ 20
-    )
-    .out("RELATES_TO")
-    .pruneHubs(/*max_degree=*/ 1000, /*min_quorum=*/ 2)
-    .out("RELATES_TO")
-    .toSteinerSubgraph(/*min_concept_quorum=*/ 2);
+    .rerank(compoundTargetEmbedding, "compound_embedding", /*metric=COSINE*/ 1)
+    .toList();
 ```

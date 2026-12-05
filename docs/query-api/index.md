@@ -62,21 +62,18 @@ Every Fluent query anchors to a starting **Domain** (`snap.domain("User")`), see
         )
     ```
 
-=== "C++20 (`impulse::vm::QueryBuilder`)"
+=== "C / C++20 (`impulse_vm.h`)"
     ```cpp
-    using namespace impulse::vm;
-    CompiledQuery query = QueryBuilder()
-        .inputNode(0)
-        .walkEdge(/*MEMBER_OF=*/ 0)
-        .repeatUntilStable([](QueryBuilder& b) {
-            b.walkEdge(/*PARENT_GROUP=*/ 1);
-        })
-        .collectBitset()
-        .compile();
+    // Compile ImpScheme SSA once into validated .impb bytecode and execute in a caller-owned workspace
+    uint8_t* impb = nullptr;
+    size_t impb_len = 0;
+    char err[256];
+    impulse_compile_impscm(impscm_src, snap, /*opt_level=*/ 1, &impb, &impb_len, err, sizeof(err));
 
-    impulse_vm_context_t* ctx = nullptr;
-    QueryResult res = query.execute(snap, /*input_param=*/ 101, &ctx);
-    if (ctx) impulse_vm_context_destroy(ctx);
+    impulse_vm_workspace_t* ws = nullptr;
+    impulse_workspace_init(scratch_buf_128b, scratch_cap, &ws);
+    impulse_vm_execute(impb, impb_len, snap, &params, ws, result_buf, result_cap, &out_bytes);
+    impulse_vm_free_bytes(impb);
     ```
 
 ---
@@ -89,7 +86,7 @@ In Java/Kotlin (`v0.11+`), `GraphContext` provides explicit per-language executi
     ```java
     try (GraphContext ctx = GraphContext.open(Path.of("retail.imps"))) {
         QueryResult res = ctx.impCypher(
-            "MATCH (u:User)-[:PURCHASED]->(p:Product) WHERE u.id = 0 RETURN p",
+            "MATCH (u:User)-[:PURCHASED]->(p:Product) WHERE u.id = $seed RETURN p",
             QueryParams.builder().bindNode("seed", 42L).build()
         );
 
@@ -105,7 +102,7 @@ In Java/Kotlin (`v0.11+`), `GraphContext` provides explicit per-language executi
     ```kotlin
     ImpulseContexts.withContext(Path.of("retail.imps")) { ctx ->
         val productIds: Set<Int> = ctx.impCypher(
-            "MATCH (u:User)-[:PURCHASED]->(p:Product) WHERE u.id = 0 RETURN p"
+            "MATCH (u:User)-[:PURCHASED]->(p:Product) WHERE u.id = $seed RETURN p"
         ) {
             bindNode("seed", 42L)
         }.toBitSet().toSet()

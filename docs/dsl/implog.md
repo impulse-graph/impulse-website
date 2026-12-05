@@ -71,19 +71,19 @@ impulse run --snapshot production.imps --bytecode authz.impb --input-val 1042
 
 You can compile and execute `.implog` programs directly inside your application using the in-kernel compiler C-ABI (`IMPULSE_LANG_IMPLOG`), the C++20 `DatalogParser`, or by loading pre-assembled `.impb` bytecode in Java and polyglot SDKs:
 
-=== "C / C++20 (`impulse_vm_v11.h`)"
+=== "C / C++20 (`impulse_vm.h`)"
     ```c
-    #include "impulse_vm_v11.h"
+    #include "impulse_vm.h"
 
     // Compile .implog -> .impb, plan static workspace bounds, and execute with caller buffers:
     impulse_vm_memory_plan_t plan = {0};
     impulse_vm_plan_memory(impb_bytes, impb_len, snap, /*max_dop=*/ 1, &plan);
 
-    impulse_vm_workspace_v11_t* ws = NULL;
+    impulse_vm_workspace_t* ws = NULL;
     impulse_workspace_init(aligned_scratch_buf, plan.guaranteed_scratch_bytes, &ws);
 
     size_t result_bytes = 0;
-    impulse_vm_status_v11_t status = impulse_vm_execute_v11(
+    impulse_vm_status_t status = impulse_vm_execute(
         impb_bytes, impb_len, snap, &params,
         ws, aligned_result_buf, plan.max_result_bytes, &result_bytes
     );

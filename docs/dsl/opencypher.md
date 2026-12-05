@@ -76,7 +76,7 @@ To guarantee sub-millisecond latency and deterministic memory bounds, the compil
     ```java
     String cypher = """
         MATCH (d:Disease)-[:DdG]->(g:Gene)<-[:CuG]-(c:Compound)
-        WHERE d.id = 0
+        WHERE d.id = $seed
         RETURN c
         """;
 
@@ -96,7 +96,7 @@ To guarantee sub-millisecond latency and deterministic memory bounds, the compil
     ```kotlin
     val cypher = """
         MATCH (d:Disease)-[:DdG]->(g:Gene)<-[:CuG]-(c:Compound)
-        WHERE d.id = 0
+        WHERE d.id = $seed
         RETURN c
     """.trimIndent()
 

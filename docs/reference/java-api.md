@@ -136,7 +136,7 @@ GraphContextConfig cfg = GraphContextConfig.builder()
     .build();
 
 try (GraphContext ctx = GraphContext.open(Path.of("social.imps"), cfg)) {
-    String q = "MATCH (u:User)-[:KNOWS*]->(f:User) WHERE u.id = 0 RETURN f";
+    String q = "MATCH (u:User)-[:KNOWS*]->(f:User) WHERE u.id = $seed RETURN f";
     ctx.pin(QueryLanguage.IMP_CYPHER, q);
 
     // 1. Single-shot auto-cached execution (materialized QueryResult)
@@ -164,7 +164,7 @@ try (GraphContext ctx = GraphContext.open(Path.of("social.imps"), cfg)) {
 
 ## 4. `ImpulseVM` v0.11 Execution, Workspaces & Multi-Lane (`org.impulsegraph.vm`)
 
-`org.impulsegraph.vm` implements the **`impOps` v0.11 ISA** (78 active opcodes `0x00`–`0x6F` + `0xFF`, 452 subops, generated via `ImpulseIsaTables`) with zero hot-path heap allocations over caller-owned FFM `MemorySegment` workspaces.
+`org.impulsegraph.vm` implements the **`impOps` v0.11 ISA** (80 active opcodes `0x00`–`0x6F` + `0xFF`, 493 active subops / 494 total, generated via `ImpulseIsaTables`) with zero hot-path heap allocations over caller-owned FFM `MemorySegment` workspaces.
 
 ### 4.1 Core v0.11 VM Classes (`org.impulsegraph.vm`)
 
@@ -173,7 +173,7 @@ try (GraphContext ctx = GraphContext.open(Path.of("social.imps"), cfg)) {
 | **`ImpulseMemoryPlanner`** | Computes static worst-case `minScratchBytes`, `guaranteedScratchBytes`, and `maxResultBytes` for a `.impb` program bound to a snapshot. |
 | **`ImpulseWorkspace`** | Caller-owned off-heap scratch workspace (128B-aligned) hosting the 256-byte 3-bank hot frame (`R/F/V`), adaptive 3-tier frontiers (`ImpulseFrontier`), vectors (`ImpulseVector`), L1 morsel scratchpads, and $O(1)$ `frontier_epoch++` reset. |
 | **`ImpulseInterpreter` & `ImpulseMethodHandleCompiler`** | Dispatches Pillars 1–5 (`ImpulsePillar1Ops`..`ImpulsePillar5Ops`) and compiles monomorphic `MethodHandle` combinator chains for HotSpot C2 inlining. |
-| **`ImpulseValidator` & `ImpulseContextHash`** | Load-time bytecode verifier (MBZ, `0xFF` pairing, CFG & morsel race-freedom) and Dual `ICTX` v2 SHA-256 digest generator. |
+| **`ImpulseValidator` & `ImpulseContextHash`** | Load-time bytecode verifier (MBZ, `0xFF` pairing, CFG & morsel race-freedom) and Dual `ICTX` v2 `XXH3-64` (64-bit) digest generator. |
 
 ### 4.2 `VmLaneFrontier` & Multi-Lane Pillar 5 (`0x60`–`0x6F`)
 

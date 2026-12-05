@@ -6,7 +6,7 @@
     While writing `.impscm` directly is supported (and useful for compiler pass debugging, custom macro authoring, or low-level benchmarking), **application developers will almost always be better served by higher-level options**:
 
     * **[Fluent Traversal API](../query-api/fluent-api.md)** (`snap.domain("User").fromKey(...).out(...)`)
-    * **[openCypher Prepared Statements](opencypher.md)** (`snap.prepare("MATCH ... WHERE ... RETURN ...")`)
+    * **[openCypher Prepared Statements](opencypher.md)** (`ctx.impCypher("MATCH ... WHERE ... RETURN ...", params)`)
     * **[Google CEL Filters & Projections](cel.md)** (`node.age >= 21 && edge.amount > 1000.0`)
     * **[ImpK](impk.md)** or **[ImpLog](implog.md)** domain-specific languages
 
