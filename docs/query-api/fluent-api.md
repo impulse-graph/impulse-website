@@ -152,25 +152,22 @@ try (Arena arena = Arena.ofConfined()) {
         .to_vec()?;
     ```
 
-=== "C++20 (`impulse::vm::QueryBuilder`)"
+=== "C / C++20 (`impulse_vm.h`)"
     ```cpp
-    #include "impulse_vm_fluent.hpp"
+    #include "impulse_vm.h"
 
-    using namespace impulse::vm;
-    CompiledQuery query = QueryBuilder()
-        .inputNode(0)                // R0 = seed User ID
-        .walkEdge(/*MEMBER_OF=*/ 0)
-        .repeatUntilStable([](QueryBuilder& b) {
-            b.walkEdge(/*PARENT_GROUP=*/ 1);
-        })
-        .walkEdgeFiltered(/*HAS_PERMISSION=*/ 2, /*filter_id=*/ 1)
-        .collectBitset()
-        .compile();
+    uint8_t* impb = nullptr;
+    size_t impb_len = 0;
+    char err[256];
+    impulse_compile_impscm(impscm_src, snap, /*opt_level=*/ 1, &impb, &impb_len, err, sizeof(err));
 
-    impulse_vm_context_t* ctx = nullptr;
-    QueryResult res = query.execute(snap, /*input_param=*/ 42, &ctx);
-    bool has_access = res.testBitset(ctx, target_doc_dense_id);
-    if (ctx) impulse_vm_context_destroy(ctx);
+    impulse_vm_workspace_t* ws = nullptr;
+    impulse_workspace_init(scratch_buf_128b, scratch_cap, &ws);
+    impulse_vm_execute(impb, impb_len, snap, &params, ws, result_buf, result_cap, &out_bytes);
+
+    impulse_vm_output_view_t view{};
+    impulse_vm_get_output(ws, 0, &view);
+    impulse_vm_free_bytes(impb);
     ```
 
 === "Node.js / TypeScript"

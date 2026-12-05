@@ -15,7 +15,8 @@ Because graph traversals over 128-byte-aligned CSR/CSC arrays are primarily **me
 | [**`org.impulsegraph.api`**](/javadoc/org/impulsegraph/api/package-summary.html) | `impulse-api` | `ImpulseGraphSnapshot`, `RelationSnapshot`, `ImpulseGraphQuery`, `IdMapper<K>` |
 | [**`org.impulsegraph.api.schema`**](/javadoc/org/impulsegraph/api/schema/package-summary.html) · [**`lifecycle`**](/javadoc/org/impulsegraph/api/lifecycle/package-summary.html) | `impulse-api` | `GraphManifest`, `SchemaYamlCodec`, `SchemaValidator`, `SnapshotResolver`, `ConsumerSchemaContext`, `SwapResult` *(v0.11)* |
 | [**`org.impulsegraph.api.traversal`**](/javadoc/org/impulsegraph/api/traversal/package-summary.html) | `impulse-api` | Kleisli frontier pipeline (`DomainView`, `Traversal<T>`, `Reducer`) |
-| [**`org.impulsegraph.api.statement`**](/javadoc/org/impulsegraph/api/statement/package-summary.html) | `impulse-api` | SQLite-style prepared statements (`ImpulseStatement`, `RowReader`) |
+| [**`org.impulsegraph.api.context`**](/javadoc/org/impulsegraph/api/context/package-summary.html) | `impulse-api` | Logical query catalog & execution (`GraphContext`, `GraphSession`, `QueryParams`, `QueryResult`, `FrontierHandle`, `QueryWorkspace`, `GraphContextConfig`) *(v0.11)* |
+| [**`org.impulsegraph.api.statement`**](/javadoc/org/impulsegraph/api/statement/package-summary.html) | `impulse-api` | `RowReader` cursor (and deprecated `ImpulseStatement`) |
 | [**`org.impulsegraph.api.bitset`**](/javadoc/org/impulsegraph/api/bitset/package-summary.html) | `impulse-api` | Zero-copy off-heap bitsets (`ImpulseBitSet`, `OffHeapBitSet`) |
 | [**`org.impulsegraph.compiler.ast`**](/javadoc/org/impulsegraph/compiler/ast/package-summary.html) | `impulse-api` | AST node representations and lexical bindings |
 | [**`org.impulsegraph.storage.csr`**](/javadoc/org/impulsegraph/storage/csr/package-summary.html) · [**`schema`**](/javadoc/org/impulsegraph/storage/schema/package-summary.html) | `impulse-storage` | `BinarySnapshotLoader`, `GraphSnapshot`, `SnapshotSwapManager`, `ImpulseHealthIndicator`, `SnapshotContractValidator`, `SnapshotSchemaExtractor` |
@@ -124,62 +125,62 @@ See [State Projections, Reducers & Loops](../query-api/advanced-querying.md) for
 
 ---
 
-## 3. Prepared Statements (`ImpulseStatement` & `RowReader`)
+## 3. Logical Query Context (`GraphContext`, `GraphSession` & `QueryResult`)
 
-`snap.prepare(String query)` compiles an `openCypher`, `ImpScheme`, or `CEL` query once into a reusable `ImpulseStatement`:
+`GraphContext` separates the **logical query catalog** (thread-safe and virtual-thread-safe, with a lock-free bounded proc cache, `Semaphore`-guarded workspace pool, and `EAGER_STRICT` blue/green `swap(...)`) from the physical `.imps` file (`ImpulseGraphSnapshot`). Language selection is explicit (`impCypher`, `impK`, `impLog`, `impScheme`):
 
 ```java
-try (ImpulseStatement stmt = snap.prepare(
-        "MATCH (u:User)-[:PURCHASED]->(p:Product) " +
-        "WHERE u._key = $userKey AND p.price <= $maxPrice " +
-        "RETURN p")) {
+GraphContextConfig cfg = GraphContextConfig.builder()
+    .maxWorkspaces(16)
+    .defaultGasLimit(100_000L)
+    .build();
 
-    stmt.bindString("userKey", "usr_alice")
-        .bindDouble("maxPrice", 99.95);
+try (GraphContext ctx = GraphContext.open(Path.of("social.imps"), cfg)) {
+    String q = "MATCH (u:User)-[:KNOWS*]->(f:User) WHERE u.id = $seed RETURN f";
+    ctx.pin(QueryLanguage.IMP_CYPHER, q);
 
-    try (RowReader rows = stmt.execute()) {
+    // 1. Single-shot auto-cached execution (materialized QueryResult)
+    QueryResult res = ctx.impCypher(q, QueryParams.builder().bindNode("seed", 42L).build());
+    try (RowReader rows = res.rows()) {
         while (rows.next()) {
-            long productDenseId = rows.getNodeId(0);
+            long friendId = rows.getNodeId(0);
         }
     }
+
+    // 2. Epoch-pinned multi-step session (prevents StaleEpochException across concurrent swaps)
+    try (GraphSession session = ctx.openSession()) {
+        FrontierHandle f1 = session.impCypher(q, QueryParams.builder().bindNode("seed", 42L).build()).toFrontier();
+        QueryResult f2 = session.impCypher(q, QueryParams.builder().bindFrontier("seed", f1).build());
+    }
+
+    // 3. Blue/green atomic swap (recompiles pinned plans before cutover, drains old epoch)
+    ctx.swap(Path.of("social_v2.imps"));
 }
 ```
+
+> `ImpulseGraphSnapshot.prepare(String)` and `ImpulseStatement` are deprecated as of `0.11.0`.
 
 ---
 
-## 4. Multi-Lane Bit-Sliced Execution & Pool Management (`org.impulsegraph.vm`) (v0.10.0)
+## 4. `ImpulseVM` v0.11 Execution, Workspaces & Multi-Lane (`org.impulsegraph.vm`)
 
-In `v0.10.0`, `org.impulsegraph.vm` implements the **Multi-Lane Bit-Sliced Execution (`0xC0..0xC9`)** and **Hybrid Vector ANN (`0xCA..0xCB`)** ISA extensions with zero hot-path heap allocations via thread-local `VmQueryContext` buffer pools.
+`org.impulsegraph.vm` implements the **`impOps` v0.11 ISA** (80 active opcodes `0x00`–`0x6F` + `0xFF`, 493 active subops / 494 total, generated via `ImpulseIsaTables`) with zero hot-path heap allocations over caller-owned FFM `MemorySegment` workspaces.
 
-### 4.1 `VmLaneFrontier` & `LaneWidth` (`TYPE_LANE_FRONTIER = 0x10`)
-`VmLaneFrontier` represents a pooled vertical bit-sliced frontier where each node $u \in [0, N_d)$ holds up to 64 parallel lane bits alongside optional per-relation counterfactual edge trip masks:
+### 4.1 Core v0.11 VM Classes (`org.impulsegraph.vm`)
 
-* **`VmLaneFrontier.LaneWidth`**: Hardware width tiers **`WIDTH_8(8)`**, **`WIDTH_16(16)`**, **`WIDTH_32(32)`**, and **`WIDTH_64(64)`**.
-* **`VmLaneFrontier.selectLaneWidth(int k)`**: Selects the narrowest tier capable of holding `k` active lanes (`WIDTH_8` for $k \le 8$, `WIDTH_16` for $k \le 16$, `WIDTH_32` for $k \le 32$, `WIDTH_64` for $k > 32$).
-* **`VmLaneFrontier.NORMATIVE_BOUNDARY_SEED_COUNTS`**: The 17 normative boundary lane counts `{0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129}` used across polyglot verification suites to guard width transitions and 32/64-bit shift boundaries.
-* **Counterfactual Edge Trip Masks**: `ensureEdgeTripMask(VmQueryContext ctx, int relId, int minEdges)` (or `setEdgeTripMask`), `getEdgeTripMask(int relId)`, `getEdgeTripMaskLength(int relId)`, and `copyEdgeTripMasksFrom(VmQueryContext ctx, VmLaneFrontier src)` manage per-edge bitmasks (`tripArr[e] |= (1L << laneB)`) for simultaneous $N-1$/$N-2$ outage screening (`OP_LANE_SET_EDGE_MASK` `0xC2`).
-
-### 4.2 `VmQueryContext` Pooling & `VmMultiLaneHandlers`
-`VmQueryContext` pools `VmLaneFrontier` instances via thread-local arenas (`TL_BUFFER_POOL`) so multi-lane steps execute with zero GC pressure:
-
-```java
-try (VmQueryContext ctx = VmQueryContext.acquire(snap, arena)) {
-    int k = 16;
-    VmLaneFrontier.LaneWidth width = VmLaneFrontier.selectLaneWidth(k); // WIDTH_16
-    long activeMask = VmRegisterType.VmRegType.makeActiveMaskU64(k);    // 0xFFFFL
-    int handle = ctx.acquireLaneFrontier(width, k, activeMask, nodeCount);
-
-    VmLaneFrontier frontier = ctx.getLaneFrontier(handle);
-    // Execute 0xC0..0xCB instructions via VmMultiLaneHandlers.handleMultiLaneOpcode(state, ctx, instr, pc)
-}
-```
-
-| Class / Method | Purpose |
+| Class | Role |
 | :--- | :--- |
-| **`VmQueryContext.acquireLaneFrontier(width, numLanes, activeMask, nodeCount)`** | Acquires and resets a pooled `VmLaneFrontier` from the thread-local buffer pool and returns its integer handle. |
-| **`VmQueryContext.getLaneFrontier(int handle)`** | Resolves a `TYPE_LANE_FRONTIER` (`0x10`) register handle to its `VmLaneFrontier` instance. |
-| **`VmMultiLaneHandlers.requireLaneFrontier(state, ctx, regIndex)`** | Exhaustive switch-checked extractor that validates `T_LANE_FRONTIER` (`0x10`) in `R[regIndex]` or traps with `IMPULSE_VM_ERR_INVALID_REGISTER`. |
-| **`VmMultiLaneHandlers.handleMultiLaneOpcode(state, ctx, instr, pc)`** | Executes opcodes `0xC0` (`OP_LANE_INIT_SEEDS`) through `0xCB` (`OP_VECTOR_RERANK_DOT`) with 100% bitwise parity against C++20 and the OCaml oracle. |
+| **`ImpulseMemoryPlanner`** | Computes static worst-case `minScratchBytes`, `guaranteedScratchBytes`, and `maxResultBytes` for a `.impb` program bound to a snapshot. |
+| **`ImpulseWorkspace`** | Caller-owned off-heap scratch workspace (128B-aligned) hosting the 256-byte 3-bank hot frame (`R/F/V`), adaptive 3-tier frontiers (`ImpulseFrontier`), vectors (`ImpulseVector`), L1 morsel scratchpads, and $O(1)$ `frontier_epoch++` reset. |
+| **`ImpulseInterpreter` & `ImpulseMethodHandleCompiler`** | Dispatches Pillars 1–5 (`ImpulsePillar1Ops`..`ImpulsePillar5Ops`) and compiles monomorphic `MethodHandle` combinator chains for HotSpot C2 inlining. |
+| **`ImpulseValidator` & `ImpulseContextHash`** | Load-time bytecode verifier (MBZ, `0xFF` pairing, CFG & morsel race-freedom) and Dual `ICTX` v2 `XXH3-64` (64-bit) digest generator. |
+
+### 4.2 `VmLaneFrontier` & Multi-Lane Pillar 5 (`0x60`–`0x6F`)
+
+`VmLaneFrontier` backs bit-sliced multi-lane frontiers (`WIDTH_8(8)`, `WIDTH_16(16)`, `WIDTH_32(32)`, `WIDTH_64(64)`) in the `F0..F15` bank alongside optional per-relation counterfactual edge trip masks:
+
+* **`VmLaneFrontier.selectLaneWidth(int k)`**: Selects the narrowest hardware tier capable of holding `k` active lanes.
+* **`ImpulsePillar5Ops`**: Executes multi-lane seeding/walks/quorum/reductions (`0x60`–`0x67`), Vamana ANN & SIMD reranking (`0x69`–`0x6A`), lane-state slabs (`0x6B`–`0x6E`), and GNN vector pooling (`0x6F`) with 100% bitwise parity against C++20 and the OCaml oracle.
 
 ---
 

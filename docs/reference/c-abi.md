@@ -11,12 +11,11 @@ The **Impulse Graph Engine C-ABI Kernel** (`impulse-graph-core/impulse-cpp/inclu
 
 | Header File | Scope |
 | :--- | :--- |
-| **`impulse_format_v0_9.h`** | Packed 1-byte-aligned C-ABI POD structures (`#pragma pack(push, 1)`), feature flags, and enumeration constants for the [Binary Snapshot Format (`.imps`)](spec/format-specification.md). |
-| **`impulse_graph.h`** | Snapshot `mmap` loader, domain/relation catalog inspection, direct CSR/CSC/SoA attribute buffer pointers, key catalog resolution, streaming snapshot writer, and SIMD neighbor sampling. |
-| **`impulse_vm.h`** | 64-bit bytecode instruction layout (`impulse_instruction_t`), 640-byte execution state frame (`impulse_vm_state_t`), `TYPE_LANE_FRONTIER` (`0x10`) context accessors, in-kernel multi-language compiler, and SQLite-style prepared statements (`impulse_stmt_t`). |
-| **`impulse_index.h`** | Secondary index construction and lookup functions (`0x01` Permutation, `0x02` 2-Tier Zone Map, `0x03` Inverted Bitset, `0x04` Minimal Perfect Hash, `0x05` Trigram, `0x06` Domain-Split Bitset, `0x07` Temporal Interval, and `0x08` Vamana ANN in `v0.10.0`). |
+| **`impulse_format_v0_11.h`** *(active `0x000B` baseline; backward-compatible readers for `v0_9.h` / `v0_10.h`)* | Packed 1-byte-aligned C-ABI POD structures (`#pragma pack(push, 1)`), feature flags, and 192B v0.11 COO relation directory entries for the [Binary Snapshot Format (`.imps`)](spec/format-specification.md). |
+| **`impulse_graph.h`** | Snapshot `mmap` loader, domain/relation catalog inspection, direct CSR/CSC/COO/SoA attribute buffer pointers, key catalog resolution, streaming snapshot writer, and SIMD neighbor sampling. |
+| **`impulse_vm.h`** | **Unified v0.11.0 VM & Statement C-ABI**: 64-bit nibble ISA, 256-byte 4-cache-line hot frame (`impulse_vm_state_t`), caller-owned 2-buffer workspace (`impulse_workspace_init`, `impulse_vm_plan_memory`, `impulse_vm_execute`), static verifier (`impulse_vm_validate`), Dual `ICTX` v2 digest (`impulse_vm_compute_ictx_v2`), terminal output views (`impulse_vm_get_output`), ImpScheme compiler (`impulse_compile_impscm`, `impulse_compile_impscm_flags`, `impulse_compile_to_impas`), and SQLite-style prepared statements (`impulse_stmt_t`, `impulse_exec`). |
+| **`impulse_index.h`** | Secondary index construction and lookup functions (`0x01` Permutation, `0x02` 2-Tier Zone Map, `0x03` Inverted Bitset, `0x04` Minimal Perfect Hash, `0x05` Trigram, `0x06` Domain-Split Bitset, `0x07` Temporal Interval, and `0x08` Vamana ANN). |
 | **`impulse_simd.h`** | Dynamic SIMD target dispatch (`AVX-512`, `AVX2`, `ARM-NEON`, `WASM-SIMD128`) for float32 vector operations and sorted `uint32_t` array intersections. |
-| **`impulse_vm_fluent.hpp`** | C++20 fluent bytecode builder (`impulse::vm::QueryBuilder`, `CompiledQuery`, `QueryResult`) and domain-bound traversal DSL (`SnapshotView`, `DomainView`, `Traversal`, `MultiLaneBuilder`, `MultiLaneTraversal`, `MultiLaneResult`). |
 
 ---
 
@@ -170,13 +169,16 @@ IMPULSE_API void impulse_writer_destroy(impulse_writer_t* writer);
 
 ---
 
-## 5. C++20 Fluent Bytecode Builder (`impulse_vm_fluent.hpp`)
+## 5. End-to-End C/C++20 Execution & Terminal Output Views (`impulse_vm.h`)
 
-Provides type-safe C++20 classes (`impulse::vm::QueryBuilder`, `impulse::vm::CompiledQuery`, `impulse::vm::QueryResult`) with automatic register allocation for constructing and executing `impOps` bytecode programs:
+`impulse_vm.h` exposes two zero-allocation execution paths over an open `impulse_snapshot_t*`:
+
+1. **Prepared Statements (`impulse_stmt_prepare` / `impulse_stmt_execute`)** for `openCypher`, `ImpScheme`, `ImpLog`, `ImpK`, and `CEL` queries.
+2. **Direct 2-Buffer VM Execution (`impulse_compile_impscm` / `impulse_vm_execute` / `impulse_vm_get_output`)** for pre-compiled `.impb` bytecode, including **Multi-Lane Bit-Sliced Execution (`0x60`–`0x67`)**, **Lane-State Slabs (`0x6B`–`0x6E`)**, and **Hybrid Vamana ANN Search & SIMD Reranking (`0x69`–`0x6A`)**.
 
 ```cpp
 #include "impulse_graph.h"
-#include "impulse_vm_fluent.hpp"
+#include "impulse_vm.h"
 #include <iostream>
 #include <vector>
 
@@ -185,25 +187,7 @@ int main() {
     impulse_snapshot_t* snap = impulse_snapshot_open("rbac.imps", &status);
     if (status != IMPULSE_OK || !snap) return 1;
 
-    // 1. Fluent C++20 bytecode builder with fixed-point transitive closure
-    using namespace impulse::vm;
-    CompiledQuery query = QueryBuilder()
-        .inputNode(0)                // R0 = seed user ID
-        .walkEdge(/*MEMBER_OF=*/ 0)  // Step to direct groups
-        .repeatUntilStable([](QueryBuilder& b) {
-            b.walkEdge(/*PARENT_GROUP=*/ 1);
-        })
-        .collectBitset()
-        .compile();
-
-    impulse_vm_context_t* ctx = nullptr;
-    QueryResult res = query.execute(snap, /*input_param=*/ 42, &ctx);
-    if (res.isOk()) {
-        std::cout << "Group 7 reachable: " << res.testBitset(ctx, 7) << "\n";
-    }
-    if (ctx) impulse_vm_context_destroy(ctx);
-
-    // 2. Prepared statement with caller-allocated workspace buffer
+    // Prepared statement with caller-allocated workspace buffer
     impulse_stmt_t* stmt = nullptr;
     impulse_stmt_prepare(
         snap,
@@ -216,7 +200,7 @@ int main() {
     impulse_stmt_execute(stmt, workspace.data(), workspace.size());
 
     const auto* bitset_words = static_cast<const uint64_t*>(impulse_stmt_column_data(stmt, 0));
-    std::cout << "Result bitset words: " << impulse_stmt_row_count(stmt) << "\n";
+    std::cout << "Result rows: " << impulse_stmt_row_count(stmt) << "\n";
 
     impulse_stmt_finalize(stmt);
     impulse_snapshot_close(snap);
@@ -224,78 +208,27 @@ int main() {
 }
 ```
 
-### 5.1 Multi-Lane Bit-Sliced & Hybrid Vector Fluent APIs (v0.10.0)
+### 5.1 Inspecting Terminal `OP_COLLECT` & Multi-Lane Outputs (`impulse_vm_get_output`)
 
-In `v0.10.0`, `impulse_vm_fluent.hpp` and `impulse_vm.h` add support for **Multi-Lane Bit-Sliced Execution (`0xC0..0xC9`)** and **Hybrid Vamana ANN Search & SIMD Reranking (`0xCA..0xCB`)** at three levels:
-
-#### 1. Low-Level `impulse::vm::QueryBuilder` Bytecode Emitters (`0xC0..0xCB`)
-
-```cpp
-// Multi-Lane Bit-Sliced Execution (0xC0..0xC9) & Hybrid Vector Search (0xCA..0xCB)
-QueryBuilder& laneInitSeeds(uint16_t seed_reg, uint8_t width_flag = 0);                              // 0xC0 OP_LANE_INIT_SEEDS
-QueryBuilder& laneInitGroups(uint16_t pairs_reg, uint16_t num_groups);                               // 0xC1 OP_LANE_INIT_GROUPS
-QueryBuilder& laneSetEdgeMask(uint16_t pairs_reg, uint16_t relation_id);                             // 0xC2 OP_LANE_SET_EDGE_MASK
-QueryBuilder& laneWalkCsr(uint16_t relation_id, bool fixed_point = false);                           // 0xC3 OP_LANE_CSR_WALK
-QueryBuilder& laneWalkCsc(uint16_t relation_id, bool fixed_point = false);                           // 0xC4 OP_LANE_CSC_WALK
-QueryBuilder& lanePruneMask(uint8_t mode, uint16_t arg0, uint16_t arg1 = 0);                         // 0xC5 OP_LANE_PRUNE_MASK
-QueryBuilder& laneFilterQuorum(uint16_t min_quorum, uint16_t mask_reg = 0xFF);                       // 0xC6 OP_LANE_FILTER_QUORUM
-QueryBuilder& laneReduceAnd();                                                                       // 0xC7 OP_LANE_REDUCE_AND
-QueryBuilder& laneReduceAttr(uint16_t attr_id, uint8_t reduce_op = 0);                               // 0xC8 OP_LANE_REDUCE_ATTR
-QueryBuilder& laneSetCover(uint16_t mask_reg = 0xFF, uint8_t mode = 0);                              // 0xC9 OP_LANE_SET_COVER
-QueryBuilder& vectorAnnSearch(uint16_t query_reg, uint16_t top_k,
-                              uint16_t index_or_attr_id = 0, bool fused_lane_frontier = false);      // 0xCA OP_VECTOR_ANN_SEARCH
-QueryBuilder& vectorRerankDot(uint16_t query_reg, uint16_t attr_id = 0, uint8_t metric = 0);         // 0xCB OP_VECTOR_RERANK_DOT
-```
-
-#### 2. High-Level Domain-Bound `SnapshotView`, `DomainView`, `MultiLaneBuilder` & `MultiLaneTraversal`
-
-`SnapshotView` wraps an `impulse_snapshot_t*` to provide domain-bound traversals (`snap_view.domain("Gene")`) across both single-lane `Traversal` (including `DomainView::vectorSearch` and `Traversal::rerank`) and multi-lane `MultiLaneBuilder`:
-
-| C++20 Class (`impulse::vm`) | Core Methods |
-| :--- | :--- |
-| **`SnapshotView`** | `domain(const std::string& domain_name)`, `domain(uint16_t domain_id)`, `raw()` |
-| **`DomainView`** | `all()`, `from(node_ids)`, `fromKey(key)`, `fromKeys(keys)`, `vectorSearch(index_or_attr, query_vector, top_k)`, `multiLane()` |
-| **`MultiLaneBuilder`** | `fromSeeds(node_ids)`, `fromKeys(keys)`, `fromGroups(concept_groups)`, `fromConceptVectors(index_or_attr, concept_vectors, hits_per_concept)`, `fromOutages(relation, tripped_edge_ids_per_lane)` |
-| **`MultiLaneTraversal`** | **Walks**: `out(rel)`, `out(rel, edge_cel)`, `in(rel)`, `in(rel, edge_cel)`, `repeat(n, rel)`, `repeatUntilStable(rel)`<br>**Filters & Pruning**: `filter(node_cel)`, `project(cel)`, `pruneWhere(deny_cel)`, `pruneDeniedBy(deny_rel)`, `pruneHubs(max_degree, min_quorum)`, `whereQuorum(min_lanes)`, `whereMask(required_any_mask, forbidden_mask)`, `mustHitAtLeast(min_lanes, subset_seed_keys)`, `mustAvoidAll(forbidden_seed_keys)`<br>**Terminal Collectors**: `collect()`, `toQuorumTraversal(min_lanes)`, `reducePerLane(node_attr, ReducerOp)`, `argMinNodesPerLane(node_attr)`, `argMaxNodesPerLane(node_attr)`, `argMinKeysPerLane(node_attr)`, `argMaxKeysPerLane(node_attr)`, `checkAllNodesReachedPerLane()`, `toSteinerSubgraph(min_concept_quorum)` |
-| **`MultiLaneResult`** | `laneCount()`, `domainNodeCount()`, `laneMaskFor(node_id)`, `lanePopcountFor(node_id)`, `attributionFor(node_id)`, `keyAttributionFor(node_key)`, `nodesWithQuorum(min_lanes)`, `keysWithQuorum(min_lanes)`, `findSetCoverPairs(target_mask)`, `findGreedySetCover(target_mask, max_nodes)` |
-
-```cpp
-SnapshotView view(snap);
-
-// 10-gene oncology panel with safety exclusion and 2-drug cocktail cover
-MultiLaneResult res = view.domain("Gene").multiLane()
-    .fromKeys({"BRCA1", "BRCA2", "EGFR", "MYC", "KRAS", "PIK3CA", "BRAF", "ERBB2",
-               "KCNH2_SAFE", "SCN5A_SAFE"})
-    .out("INTERACTS_GiG")
-    .in("BINDS_CbG")
-    .mustHitAtLeast(5, {"BRCA1", "BRCA2", "EGFR", "MYC", "KRAS", "PIK3CA", "BRAF", "ERBB2"})
-    .mustAvoidAll({"KCNH2_SAFE", "SCN5A_SAFE"})
-    .collect();
-
-auto quorum_drugs   = res.keysWithQuorum(5);
-auto cocktail_pairs = res.findSetCoverPairs(0x00FFULL);
-```
-
-#### 3. C-ABI `impulse_vm_context_t` Lane Frontier Accessors (`impulse_vm.h`)
-
-For FFI bindings and custom native callers inspecting `TYPE_LANE_FRONTIER` (`0x10`) handles directly:
+After `impulse_vm_execute`, callers inspect terminal `OP_COLLECT` outputs (including scalar, vector, frontier, string, and multi-lane `LANE_STATE` slots) directly inside the workspace with zero copies:
 
 ```c
-IMPULSE_API int impulse_vm_context_acquire_lane_frontier(impulse_vm_context_t* ctx);
-IMPULSE_API void impulse_vm_context_release_lane_frontier(impulse_vm_context_t* ctx, size_t handle);
-IMPULSE_API uint32_t impulse_vm_context_lane_frontier_num_lanes(const impulse_vm_context_t* ctx, size_t handle);
-IMPULSE_API uint32_t impulse_vm_context_lane_frontier_width(const impulse_vm_context_t* ctx, size_t handle);
-IMPULSE_API uint64_t impulse_vm_context_lane_frontier_active_mask(const impulse_vm_context_t* ctx, size_t handle);
-IMPULSE_API size_t impulse_vm_context_lane_frontier_node_count(const impulse_vm_context_t* ctx, size_t handle);
-IMPULSE_API const uint64_t* impulse_vm_context_lane_frontier_data(const impulse_vm_context_t* ctx, size_t handle);
+uint32_t n_outputs = impulse_vm_get_output_count(ws);
+for (uint32_t i = 0; i < n_outputs; ++i) {
+    impulse_vm_output_view_t view = {0};
+    if (impulse_vm_get_output(ws, i, &view) == 1) {
+        /* view.elem_tag: 0=I64, 1=U64, 4=F64, 6=BOOL_3VL, 7=STR, 8=EMB, 9=LANE_STATE */
+        /* Read contiguous view.i64_data / view.f64_data / view.bool_data_bits (length = view.length) */
+    }
+}
 ```
 
 ---
 
-## 6. In-Kernel Multi-Language Compiler & Secondary Index Builder (`impulse_vm.h` & `impulse_index.h`)
+## 6. In-Kernel Compiler & Secondary Index Builder (`impulse_vm.h` & `impulse_index.h`)
 
-### In-Kernel Multi-Frontend Compiler (`impulse_vm.h`)
-Compiles `ImpScheme` (`IMPULSE_LANG_IMPSCM = 0`), `ImpK` (`IMPULSE_LANG_IMPK = 1`), `ImpLog` (`IMPULSE_LANG_IMPLOG = 2`), `openCypher` (`IMPULSE_LANG_CYPHER = 3`), or `CEL` (`IMPULSE_LANG_CEL = 4`) strings directly into `impOps` bytecode or `.impas` assembly text:
+### In-Kernel Compiler Entrypoints (`impulse_vm.h`)
+Compiles `ImpScheme` SSA (`.impscm`) directly to validated `.impb` containers with fine-grained 64-bit optimization flags (`IMPULSE_OPT_*`), or compiles `ImpScheme` (`IMPULSE_LANG_IMPSCM = 0`), `ImpK` (`IMPULSE_LANG_IMPK = 1`), `ImpLog` (`IMPULSE_LANG_IMPLOG = 2`), `openCypher` (`IMPULSE_LANG_CYPHER = 3`), or `CEL` (`IMPULSE_LANG_CEL = 4`) strings into `.impas` assembly text:
 
 ```c
 typedef enum {
@@ -306,14 +239,27 @@ typedef enum {
     IMPULSE_LANG_CEL    = 4
 } impulse_language_t;
 
-IMPULSE_API impulse_status_t impulse_compile_query(
+IMPULSE_API int impulse_compile_impscm(
+    const char* impscm_src,
     const impulse_snapshot_t* snapshot,
-    const char* script,
-    impulse_language_t lang,
-    impulse_instruction_t* out_instructions,
-    size_t out_capacity,
-    size_t* out_count
+    int opt_level,
+    uint8_t** out_impb,
+    size_t* out_len,
+    char* err_buf,
+    size_t err_cap
 );
+
+IMPULSE_API int impulse_compile_impscm_flags(
+    const char* impscm_src,
+    const impulse_snapshot_t* snapshot,
+    uint64_t opt_flags,
+    uint8_t** out_impb,
+    size_t* out_len,
+    char* err_buf,
+    size_t err_cap
+);
+
+IMPULSE_API void impulse_vm_free_bytes(uint8_t* ptr);
 
 IMPULSE_API impulse_status_t impulse_compile_to_impas(
     const impulse_snapshot_t* snapshot,
@@ -322,14 +268,6 @@ IMPULSE_API impulse_status_t impulse_compile_to_impas(
     char* out_impas_buffer,
     size_t out_capacity,
     size_t* out_bytes_written
-);
-
-IMPULSE_API impulse_vm_status_t impulse_compile_and_execute(
-    const impulse_snapshot_t* snapshot,
-    const char* script,
-    impulse_language_t lang,
-    impulse_vm_state_t* state,
-    uint64_t input_seed
 );
 ```
 
@@ -368,67 +306,44 @@ IMPULSE_API impulse_status_t impulse_writer_add_index(
 
 ---
 
-## 7. Deterministic State Hashing & Formal Opcode Contracts (`impulse_vm.h` & `impulse_opcode_contracts.hpp`)
+## 7. `ImpulseVM` v0.11 Caller-Owned 2-Buffer Lifecycle & Dual `ICTX` v2 (`impulse_vm.h`)
 
-### 7.1 Deterministic Execution State Hash (`ICTX` v1)
+### 7.1 Zero-Allocation 2-Buffer Execution Lifecycle
 
-To verify bitwise consensus across C++ (`-O3`), C++ (`-O0`), Pure Java 25, Rust, and the OCaml reference oracle without floating-point drift or padding discrepancies, `impulse_vm.h` exposes state hashing functions implementing the **`ICTX` v1** protocol:
+`impulse_vm.h` separates static load-time validation, memory planning, per-worker workspace initialization, and hot-path execution:
 
 ```c
-/**
- * @brief Computes a deterministic SHA-256 state hash of the VM execution frame and context.
- *
- * Serializes the ICTX v1 binary stream:
- *  - 8-byte header: Magic "ICTX" (0x494D5053), uint16 version (1), uint16 reserved (0)
- *  - State metadata: int32 status, uint32 pc, uint64 flags
- *  - Call stack: uint32 depth, 8 x uint32 frame PCs (inactive frames zeroed)
- *  - Architectural registers: 64 x (uint8 type, uint64 value LE)
- *  - Handle dereferencing: canonical bitset node lists, normalized float vectors (NaN normalized
- *    to 0x7FC00000, -0.0f to +0.0f), double vectors, multi-lane bit-sliced arrays, string vectors,
- *    and value maps in register index order 0..63.
- *
- * @param state Pointer to VM execution state frame.
- * @param status VM execution status code.
- * @param hash_out 32-byte buffer receiving the binary SHA-256 digest.
- * @return 0 on success, negative error code on failure.
- */
-IMPULSE_API int impulse_vm_state_hash(
-    const impulse_vm_state_t* state,
-    int32_t status,
-    uint8_t hash_out[32]
+#include "impulse_vm.h"
+
+/* 1. Static load-time verification (MBZ, 0xFF extension pairing, CFG & morsel safety) */
+impulse_vm_validation_t val = impulse_vm_validate(impb_bytes, impb_len);
+
+/* 2. Static AOT worst-case scratch & result bounds */
+impulse_vm_memory_plan_t plan = {0};
+impulse_vm_plan_memory(impb_bytes, impb_len, snapshot, /*max_dop=*/ 1, &plan);
+
+/* 3. Placement-initialize 128B-aligned caller scratch buffer ONCE per worker thread */
+impulse_vm_workspace_t* ws = NULL;
+impulse_workspace_init(scratch_buf_128b_aligned, plan.guaranteed_scratch_bytes, &ws);
+
+/* 4. Execute with zero internal malloc/free; terminal OP_COLLECT writes to result_buf */
+size_t out_bytes = 0;
+impulse_vm_status_t status = impulse_vm_execute(
+    impb_bytes, impb_len, snapshot, &params,
+    ws, result_buf_64b_aligned, plan.max_result_bytes, &out_bytes
 );
 
-/**
- * @brief Computes a deterministic 64-character lowercase hex SHA-256 state digest.
- *
- * @param state Pointer to VM execution state frame.
- * @param status VM execution status code.
- * @param hex_out Buffer of at least 65 bytes receiving null-terminated hex string.
- * @return 0 on success, negative error code on failure.
- */
-IMPULSE_API int impulse_vm_state_hash_hex(
-    const impulse_vm_state_t* state,
-    int32_t status,
-    char hex_out[65]
-);
+/* 5. Inspect 256-byte hot frame and terminal outputs */
+const impulse_vm_state_t* st = impulse_vm_get_state(ws);
+uint32_t n_outputs = impulse_vm_get_output_count(ws);
 ```
 
-### 7.2 188 Formal Opcode Contracts (`impulse_opcode_contracts.hpp`)
+### 7.2 Dual `ICTX` v2 Deterministic State Digest
 
-`impulse-cpp/include/impulse_opcode_contracts.hpp` declares `constexpr` execution contracts for **188 opcode variants** across all 166 ISA instructions (`0x00`..`0xCB`). Each contract enforces register operand layouts (`RegFieldLayout`), dynamic type validity masks, instruction modifier flags, and flag modifications:
+To verify bitwise consensus across C++ (`-O3`), C++ (`-O0`), Pure Java 25, Rust, and the OCaml reference oracle across all **80 active opcodes** (`493` active subops, `494` total, generated from `isa_v0_11.yaml` into `impulse_vm_isa.hpp`) and geometry profiles `P0..P3`, `impulse_vm.h` exposes Dual `ICTX` v2 hashing:
 
-```cpp
-#include "impulse_opcode_contracts.hpp"
-
-// Branchless 2-cycle dynamic type validation macro:
-IMPULSE_CHECK_REG_TYPE(vm_state, reg, allowed_mask);
-
-// Access compile-time contract table covering all 188 opcode variants:
-namespace impulse::vm {
-    // Retrieve all 188 formal opcode contracts across opcodes 0x00..0xCB:
-    std::vector<ImpulseOpcodeVariantContract> get_all_opcode_contracts();
-}
+```c
+/* Computes both logical_hash (tier-independent) and physical_hash XXH3-64 (64-bit) digests */
+impulse_vm_ictx_v2_t digest = impulse_vm_compute_ictx_v2(ws);
 ```
-
-The formal contracts are verified via the 5-pass verification suite in `test_opcode_contracts.cpp` (rejection of disallowed register types, acceptance of valid types and output type conformity, out-of-bounds register safety, in-place register aliasing safety, and null snapshot safety).
 

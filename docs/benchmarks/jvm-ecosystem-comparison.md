@@ -14,8 +14,8 @@ Evaluated on **Apple Silicon M-Series (ARM64 NEON, 10 Threads)** over the **6.04
 | :--- | :---: | :---: | :--- |
 | **Cold-Start Snapshot Load (`mmap` + AOT)** | **`9.748 ms`** (`7.869 ms` warm) | `16.703 ms` | Leyden `-XX:AOTCache` delivers `< 10 ms` JVM cold start. |
 | **2-Hop Targeted BFS Micro-Latency** | **`2.8 µs – 4.13 µs`** | `3.7 µs` | HotSpot C2 inlines `MethodHandle` combinator chains with zero heap allocations. |
-| **Full-Graph Connected Components (10T)** | `349.60 ms` (`4,200.1 MTEPS`) | **`311.23 ms`** (`4,717.9 MTEPS`) | Graal JIT's loop unrolling accelerates `OP_CC_AFFOREST` by `1.12x`. |
-| **Full-Graph PageRank SpMV (10T)** | `1,890.30 ms` / iter | **`1,680.10 ms`** / iter | Graal JIT accelerates float vector pull accumulation (`OP_MXV`) by `1.13x`. |
+| **Full-Graph Connected Components (10T)** | `349.60 ms` (`4,200.1 MTEPS`) | **`311.23 ms`** (`4,717.9 MTEPS`) | Graal JIT's loop unrolling accelerates `OP_GRAPH_KERNEL.cc_afforest` by `1.12x`. |
+| **Full-Graph PageRank SpMV (10T)** | `1,890.30 ms` / iter | **`1,680.10 ms`** / iter | Graal JIT accelerates float vector pull accumulation (`OP_SPMV`) by `1.13x`. |
 | **Hot-Path Heap GC Pauses** | **`0.00 ms`** (Zero Heap Allocations) | **`0.00 ms`** (Zero Heap Allocations) | Topology and VM registers live 100% off-heap in FFM `MemorySegment`s. |
 
 ---

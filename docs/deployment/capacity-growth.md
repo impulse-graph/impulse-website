@@ -56,7 +56,7 @@ In `impulse-vm`, `VmQueryContext` manages off-heap scratch memory and reusable b
 
 * **Bounded Scratch Capacity**: `VmQueryContext` tracks off-heap scratch allocations (`DEFAULT_SCRATCH_BYTES = 64 KB` baseline, `512 MB` default maximum cap) via `setMaxScratchCapacityBytes(long bytes)`, `getMaxScratchCapacityBytes()`, and 64-byte-aligned `allocateScratch(long bytes)` calls (validated at runtime by `OP_ALLOC_SCRATCH` and `OP_ASSERT_SCRATCH_BYTES`).
 * **Reusable `OffHeapBitSet` Handle Pool**: Calling `ctx.acquireBitset()` allocates an `OffHeapBitSet` inside the context's `Arena` sized to the snapshot's maximum domain node count (or recycles a cleared bitset from `freeBitsetHandles` without allocating new off-heap memory). Calling `ctx.releaseBitset(handle)` clears the bitset and returns its handle to the free pool for subsequent hops.
-* **L1-Aligned VM Register Frame**: `ctx.allocateStateSegment()` allocates the fixed 640-byte `VmStateLayout.VM_STATE_LAYOUT` register file (`R0`..`R63`) directly inside the `Arena`.
+* **L1-Aligned VM Register Frame**: `ImpulseWorkspace` hosts the fixed **256-byte** 3-bank hot frame (`R0..R15`, `F0..F15`, `V0..V15`, 4 CPU cache lines) directly inside caller-owned off-heap memory, sized deterministically via `ImpulseMemoryPlanner`.
 
 ```java
 try (Arena queryArena = Arena.ofConfined();

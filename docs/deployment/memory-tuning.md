@@ -125,7 +125,7 @@ The following Java system properties tune compiler heuristic thresholds:
 # Minimum node degree required to activate 512-bit SIMD Vector API fused edge attribute filters
 -Dimpulse.optimizer.simd.min_degree=64
 
-# Multiplicity threshold for fusing 2-hop traversals directly in CPU registers (OP_CSR_WALK_2HOP)
+# Multiplicity threshold for fusing low-fanout 2-hop traversals inside L1 morsels (OP_WALK_MORSEL)
 -Dimpulse.optimizer.2hop.max_multiplicity=1.5
 
 # Master toggle for experimental compiler optimization passes

@@ -14,39 +14,40 @@ In a fixed-snapshot environment, the engine memory-maps the base `.imps` file ex
 
 ## Pre-Compiled `ImpulseVM` Bytecode Execution
 
-When the schema is fixed for an analytical run, queries are compiled once into an immutable `CompiledQuery` (`impulse::vm::CompiledQuery` in C++20 or `MethodHandle` in Java 25) and executed across thousands of simulation seeds with zero per-query compilation overhead:
+When the schema is fixed for an analytical run, queries are compiled once into an immutable `.impb` container (`impulse_compile_impscm` in C/C++20 or `MethodHandle` in Java 25) and executed across thousands of simulation seeds with zero per-query compilation overhead:
 
-=== "C++20 (`impulse_vm_fluent.hpp`)"
+=== "C / C++20 (`impulse_vm.h`)"
     ```cpp
     #include "impulse_graph.h"
-    #include "impulse_vm_fluent.hpp"
+    #include "impulse_vm.h"
 
-    using namespace impulse::vm;
-
-    // Compile the island detection pipeline once at startup
-    CompiledQuery islandDetector = QueryBuilder()
-        .inputNode(0)
-        .repeatUntilStable([](QueryBuilder& b) {
-            b.walkEdge(/*BUS_TO_BUS=*/ 0);
-        })
-        .collectBitset()
-        .compile();
+    // Compile the island-detection ImpScheme pipeline once at startup into validated .impb bytecode
+    uint8_t* impb_bytes = nullptr;
+    size_t impb_len = 0;
+    char err[256];
+    int rc = impulse_compile_impscm(
+        "(program (let ((s (param 0 :u64)) (f (seed :Bus s))) "
+        "(collect (fixpoint (lambda (x) (walk-csr x :BUS_TO_BUS)) f))))",
+        snap, /*opt_level=*/ 1, &impb_bytes, &impb_len, err, sizeof(err)
+    );
     ```
 
 ## Reusable Thread-Local Execution Contexts
 
-Because analytical processes often run parallel simulations (e.g., Monte Carlo or N-1/N-2 contingency sweeps across OpenMP threads), avoiding per-iteration heap allocation is critical. In C++ and Java, each worker thread reuses its own `impulse_vm_context_t` / `VmQueryContext` and stack-allocated `impulse_vm_state_t` register frame:
+Because analytical processes often run parallel simulations (e.g., Monte Carlo or N-1/N-2 contingency sweeps across OpenMP threads), avoiding per-iteration heap allocation is critical. In C++ and Java, each worker thread placement-initializes one 128B-aligned caller workspace (`impulse_workspace_init` / `ImpulseWorkspace`) and reuses it across iterations with $O(1)$ `frontier_epoch++` reset:
 
 === "C++20"
     ```cpp
-    // Allocated once per worker thread
-    impulse_vm_context_t* ctx = impulse_vm_context_create(snap);
-    impulse_vm_state_t state{};
+    // Planned & placement-initialized once per worker thread (256B hot frame + scratch slabs)
+    impulse_vm_memory_plan_t plan{};
+    impulse_vm_plan_memory(impb_bytes, impb_len, snap, /*max_dop=*/ 1, &plan);
+    impulse_vm_workspace_t* ws = nullptr;
+    impulse_workspace_init(scratch_buf_128b, plan.guaranteed_scratch_bytes, &ws);
 
-    // Hot simulation loop: 640-byte stack frame + reusable bitset pool
+    // Hot simulation loop: zero allocations, O(1) epoch reset per iteration
     for (uint64_t seedBusId : contingencySeeds) {
-        QueryResult res = islandDetector.executeWithContext(ctx, &state, seedBusId);
+        size_t out_bytes = 0;
+        impulse_vm_execute(impb_bytes, impb_len, snap, &params,
+                           ws, result_buf_64b, plan.max_result_bytes, &out_bytes);
     }
-
-    impulse_vm_context_destroy(ctx);
     ```

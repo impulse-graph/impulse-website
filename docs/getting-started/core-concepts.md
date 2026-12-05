@@ -247,7 +247,7 @@ When evaluating a traversal filter like `.filter("node.age >= 21")`:
 
 All of the above primitives—CSR matrices, CSC matrices, domain catalogs, string pools, and columnar attributes—are serialized into a single immutable file ending with `.imps` ([Binary Snapshot Specification](../reference/spec/format-specification.md)).
 
-* **Page 0 (4KB)**: Fixed header with magic bytes `0x494D5053` (`IMPS`), version `0x000A`, and hardware flags.
+* **Page 0 (4KB)**: Fixed header with magic bytes `0x494D5053` (`IMPS`), version `0x000B` (`v0.11.0`, backward-compatible reader for `0x0009` and `0x000A`), and hardware flags.
 * **128-Byte Hardware Alignment**: All sections, matrices, and attribute arrays are strictly aligned to 128-byte boundaries. This matches AVX-512 cache lines and GPU warp memory coalescing (NVIDIA GPUDirect Storage `cuFile`).
 * **Memory-Mapped (`mmap`)**: When your application starts, the operating system maps the `.imps` file into virtual memory in $O(1)$ time without copying data onto the JVM heap or user-space object graphs.
 

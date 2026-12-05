@@ -129,11 +129,12 @@ Impulse Graph maps `.imps` files directly from disk into virtual memory via `mma
     }
     ```
 
-=== "C / C++20 (C-ABI & Fluent VM)"
+=== "C / C++20 (`impulse_vm.h`)"
     ```cpp
     #include "impulse_graph.h"
-    #include "impulse_vm_fluent.hpp"
+    #include "impulse_vm.h"
     #include <iostream>
+    #include <vector>
 
     int main() {
         // 1. Memory-map the .imps binary snapshot via C-ABI
@@ -141,23 +142,18 @@ Impulse Graph maps `.imps` files directly from disk into virtual memory via `mma
         impulse_snapshot_t* snap = impulse_snapshot_open("social.imps", &status);
         if (status != IMPULSE_OK || !snap) return 1;
 
-        // 2. Compile a bytecode traversal query using the C++20 Fluent Builder
-        using namespace impulse::vm;
-        CompiledQuery query = QueryBuilder()
-            .inputNode(0)       // Seed node ID in R0
-            .walkEdge(0)        // CSR forward walk on relation 0 (FOLLOWS)
-            .collectBitset()    // Materialize off-heap bitset handle
-            .compile();
+        // 2. Prepare a traversal query with a caller-owned workspace buffer
+        impulse_stmt_t* stmt = nullptr;
+        impulse_stmt_prepare(snap, "MATCH (u:User)-[:FOLLOWS]->(f:User) WHERE u.id = $seed RETURN f", &stmt);
+        std::vector<uint8_t> buf(impulse_stmt_buffer_size(stmt));
 
-        // 3. Execute on ImpulseVM
-        impulse_vm_context_t* ctx = nullptr;
-        QueryResult res = query.execute(snap, 0 /* seed node */, &ctx);
-
-        if (res.isOk()) {
-            std::cout << "Node 1 reachable: " << res.testBitset(ctx, 1) << "\n";
+        // 3. Bind seed parameter and execute on ImpulseVM
+        impulse_stmt_bind_node(stmt, "$seed", 0);
+        if (impulse_stmt_execute(stmt, buf.data(), buf.size()) == IMPULSE_OK) {
+            std::cout << "Matched friends: " << impulse_stmt_row_count(stmt) << "\n";
         }
 
-        if (ctx) impulse_vm_context_destroy(ctx);
+        impulse_stmt_finalize(stmt);
         impulse_snapshot_close(snap);
         return 0;
     }
@@ -193,11 +189,13 @@ Both the Pure Java 25 engine and the C++20 / C-ABI kernel include an in-kernel c
         .filter("node.age >= 21 && node.active == true")
         .toList();
 
-    // 2. Parameterized SQLite-style prepared statement
-    try (var stmt = snap.prepare(
-            "MATCH (u:User)-[:FOLLOWS]->(f:User) WHERE u.id = $uid AND f.age >= $minAge RETURN f.id")) {
-        stmt.bindNode("uid", 0L).bindLong("minAge", 21L);
-        try (var rows = stmt.execute()) {
+    // 2. Auto-cached explicit-language query via GraphContext (thread & virtual-thread safe)
+    try (GraphContext ctx = GraphContext.open(Path.of("social.imps"))) {
+        QueryResult res = ctx.impCypher(
+            "MATCH (u:User)-[:FOLLOWS*]->(f:User) WHERE u.id = $seed RETURN f",
+            QueryParams.builder().bindNode("seed", 0L).build()
+        );
+        try (RowReader rows = res.rows()) {
             while (rows.next()) {
                 System.out.println("Matched friend ID: " + rows.getNodeId(0));
             }

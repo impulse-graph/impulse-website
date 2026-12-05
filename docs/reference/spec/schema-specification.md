@@ -81,7 +81,7 @@ Every directed relation explicitly binds a `source` domain and `target` domain:
 | Property | Allowed Values | Physical Storage & Optimizer Impact |
 | :--- | :--- | :--- |
 | **`source` / `target`** | Domain names | Maps source dense IDs ($0 \dots N_{\text{src}}-1$) to target dense IDs ($0 \dots N_{\text{tgt}}-1$). |
-| **`direction`** | `[out]`, `[in]`, `[out, in]` | `out` builds forward **CSR**; `in` builds reverse **CSC** transpose. |
+| **`direction`** | `[out]`, `[in]`, `[out, in]` | `out` builds forward **CSR**; `in` builds reverse **CSC** transpose. In `.imps` `v0.11.0` (`0x000B`), relations may also store dedicated 128B-aligned **COO** arrays (`coo_src`, `coo_tgt`, `coo_edge_id`), and CSR is no longer mandatory when COO or CSC is present. |
 | **`cardinality`** | `many_to_many` *(default)*<br>`many_to_one`<br>`one_to_many`<br>`one_to_one` | - **`many_to_many` (`M:N`)**: Standard CSR/CSC (`row_offsets` + `col_indices`).<br>- **`many_to_one` (`M:1`)**: Format supports omitting `csrRowOffsets` for flat target arrays `col_indices[N]` (runtime engines currently evaluate traversals via CSR/CSC).<br>- **`one_to_many` (`1:M`)**: Forward CSR; reverse CSC layout.<br>- **`one_to_one` (`1:1`)**: Format supports bi-directional direct arrays (runtime engines currently evaluate traversals via CSR/CSC). |
 | **`virtual_relations`** | List of `1..65,536` physical relations | Zero-storage super-relation; expands across constituent relations and unions bitsets at query time. |
 

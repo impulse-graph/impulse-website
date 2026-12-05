@@ -31,9 +31,9 @@ Impulse Graph eliminates pointer chasing, heap allocations, and interpreter over
 | **1. Pointer References & Global UUIDs**<br>64-bit heap pointers or hash-table lookups per hop | **Per-Domain Dense IDs ($0 \dots N_d-1$)**<br>Configurable `uint16`, `uint32`, or `uint64` indices per domain | Node ID *is* the array index ($O(1)$ lookup, zero hashing, up to 4x smaller cache footprint) |
 | **2. Adjacency Lists of Object Pointers**<br>`List<Node>` scattered across the heap | **Contiguous CSR & CSC Arrays**<br>128-byte-aligned `row_offsets[]` and `col_indices[]` in `.imps` | All neighbors of a node sit contiguously in L1 cache lines; hardware prefetcher streams ahead |
 | **3. Array of Structures (AoS) Properties**<br>`Map<String, Object>` attached to each node | **Structure of Arrays (SoA) Columns**<br>128-byte-aligned primitive vectors (`age[]`, `score[]`) | Filtering `.filter("node.age >= 21")` loads only `age[]` into SIMD registers; zero wasted bandwidth |
-| **4. Object Queues & Hash-Set Deduplication**<br>`Queue<Node>` and `HashSet<Long>` per BFS hop | **Off-Heap Bitset & Multi-Lane Frontiers**<br>$\lceil N_d / 64 \rceil$ 64-bit words, Roaring Bitmaps, or 8/16/32/64-bit `TYPE_LANE_FRONTIER` (`v0.10.0`) | 64 nodes tested/merged per CPU instruction (or 64 independent walks fused in one CSR pass); automatic path deduplication |
-| **5. Dynamic Heap Allocations per Query**<br>Resizing lists, hash tables, and boxed objects | **Pre-Determined, Caller-Allocated Buffers**<br>Exact scratch + result size known at `prepare` time | Zero allocations (`malloc`/`new`) in the hot query path; lock-free, GC-free extreme concurrency |
-| **6. AST Interpreter / Stack Machine**<br>Polymorphic `Step.next()` or `PUSH`/`POP` stack traffic | **640-Byte Register VM & `MethodHandle` JIT**<br>64-bit instructions over `R0`..`R63` (`impulse_vm_state_t`) | Entire VM state fits in 10 L1 cache lines; Java 25 C2 JIT fuses shaders into native machine code |
+| **4. Object Queues & Hash-Set Deduplication**<br>`Queue<Node>` and `HashSet<Long>` per BFS hop | **Off-Heap 3-Tier & Multi-Lane Frontiers**<br>Adaptive Tier-0/1/2 frontiers (`F0..F15`) or 8/16/32/64-bit bit-sliced multi-lane frontiers (`0x60`–`0x67`) | 64 nodes tested/merged per CPU instruction (or 64 independent walks fused in one CSR pass); automatic path deduplication |
+| **5. Dynamic Heap Allocations per Query**<br>Resizing lists, hash tables, and boxed objects | **Pre-Determined, Caller-Allocated 2-Buffer Workspace**<br>Exact scratch + result bounds computed by `impulse_vm_plan_memory` | Zero allocations (`malloc`/`new`) in the hot query path; lock-free, GC-free concurrency |
+| **6. AST Interpreter / Stack Machine**<br>Polymorphic `Step.next()` or `PUSH`/`POP` stack traffic | **256-Byte 3-Bank Register VM & `MethodHandle` JIT**<br>64-bit nibble instructions over `R/F/V` banks (`impulse_vm_state_t`) | Entire VM state fits in 4 L1 cache lines; Java 25 C2 JIT fuses morsels into native machine code |
 
 ---
 
@@ -97,14 +97,14 @@ In `ImpulseVM`, an active frontier over a domain of $N_d$ nodes is represented a
 * **Zero Duplicate Work**: Converging paths across high-fanout graphs automatically coalesce via bitwise `OR` without hash-set deduplication overhead.
 * **Direction-Optimizing Push/Pull**: When the frontier is sparse, `ImpulseVM` walks outgoing CSR slices (**Push**); when the frontier becomes dense, it can switch to scanning incoming CSC slices (**Pull**) and terminate early as soon as a parent bit is found.
 
-### 6.1 Multi-Lane Bit-Sliced Frontiers (`v0.10.0`: `0xC0`..`0xC9`)
+### 6.1 Multi-Lane Bit-Sliced Frontiers (`0x60`..`0x67`)
 
 When a workload evaluates up to 64 independent seed queries, concept-group expansions, or counterfactual $N-1$ edge-outage contingencies over the same graph, running 64 separate 1-bit BFS passes streams `row_offsets[]` and `col_indices[]` from DRAM 64 times.
 
-In `v0.10.0`, `TYPE_LANE_FRONTIER` (`0x10`) transposes the frontier layout into a **bit-sliced array** (`uint8_t[N]`, `uint16_t[N]`, `uint32_t[N]`, or `uint64_t[N]`), assigning each concurrent walk or contingency to bit position $b \in [0, 63]$:
+In `ImpulseVM` v0.11, multi-lane frontiers in the `F0..F15` bank (`lane_width` $\in \{8, 16, 32, 64\}$) transpose the frontier layout into a **bit-sliced array** (`uint8_t[N]`, `uint16_t[N]`, `uint32_t[N]`, or `uint64_t[N]`), assigning each concurrent walk or contingency to bit position $b \in [0, 63]$:
 
 ```c
-// Single-pass 64-lane CSR propagation with per-edge counterfactual trip masks (OP_LANE_CSR_WALK 0xC3)
+// Single-pass 64-lane CSR propagation with per-edge counterfactual trip masks (OP_LANE_WALK 0x63)
 uint64_t u_lanes = current_lanes[u] & active_mask;
 if (u_lanes != 0) {
     for (uint64_t e = row_offsets[u]; e < row_offsets[u + 1]; ++e) {
@@ -115,7 +115,7 @@ if (u_lanes != 0) {
 ```
 
 * **64 Walks per CSR Read**: Because `row_offsets[u]` and `col_indices[e]` are fetched once from memory and shared across all 64 bitwise lanes, memory bandwidth is amortized across up to 64 simultaneous traversals. In the Pure Java 25 `MultiLaneVmBenchmarkTest` (`50,000` nodes, `500,000` edges, 2-hop walk), wall-clock latency remains nearly flat at **`~0.23 ms`** from $L=1$ to $L=64$ lanes, scaling effective throughput from **`2,229.5 Effective Lane-MTEPS`** ($L=1$) to **`138,979.4 Effective Lane-MTEPS`** ($L=64$, a **`62.3x`** throughput multiplier over sequential single-lane execution).
-* **Locality-Preserving Node Reordering (`--vamana-locality`)**: For hybrid vector-graph workloads using Section 2.6 `IMP_INDEX_VAMANA_ANN` (`0x08`, `v0.10.0`), running `impulse opt --vamana-locality` reorders dense Node IDs by a BFS traversal from the Vamana medoid $m^*$, permuting the CSR/CSC arrays, `[N, D]` `FLOAT32` embeddings, and Vamana adjacency/quantized slabs in lockstep so neighbor expansions during greedy beam search (`OP_VECTOR_ANN_SEARCH` `0xCA`) hit adjacent cache lines.
+* **Locality-Preserving Node Reordering (`--vamana-locality`)**: For hybrid vector-graph workloads using Section 2.6 `IMP_INDEX_VAMANA_ANN` (`0x08`), running `impulse opt --vamana-locality` reorders dense Node IDs by a BFS traversal from the Vamana medoid $m^*$, permuting the CSR/CSC arrays, `[N, D]` `FLOAT32` embeddings, and Vamana adjacency/quantized slabs in lockstep so neighbor expansions during greedy beam search (`OP_VECTOR_ANN_SEARCH` `0x69`) hit adjacent cache lines.
 
 ---
 
@@ -123,17 +123,17 @@ if (u_lanes != 0) {
 
 A foundational design rule of Impulse Graph is **zero memory allocations in the hot query path**:
 
-1. **Deterministic Footprint at `prepare` Time**: Because an `.imps` snapshot is immutable and every domain's cardinality $N_d$ is fixed, the exact workspace memory required to execute a query—its 640-byte `impulse_vm_state_t` register frame, its scratch bitsets ($4 \times \lceil N_d / 64 \rceil \times 8\text{ bytes}$), and its output column projection area—is **explicitly calculated when the query is prepared** (`impulse_stmt_buffer_size(stmt)`, enforced in bytecode via `OP_ALLOC_SCRATCH` and `OP_ASSERT_SCRATCH_BYTES`).
+1. **Deterministic Footprint at Plan Time**: Because an `.imps` snapshot is immutable and every domain's cardinality $N_d$ is fixed, `impulse_vm_plan_memory` statically computes the exact worst-case workspace bounds (`min_scratch_bytes`, `guaranteed_scratch_bytes`, `max_result_bytes`) covering the 256-byte `impulse_vm_state_t` hot frame, live 3-tier frontiers, L1 morsel scratchpads (`max_dop × 133 KB`), and terminal `OP_COLLECT` output buffers.
 2. **Pre-Allocated & Passed In by the Caller**:
-    * **C / C++20 C-ABI**: The caller queries `impulse_stmt_buffer_size(stmt)` once, pre-allocates a reusable buffer (thread-local, stack, or arena), and passes it into `impulse_stmt_execute(stmt, buffer, buffer_size)` (see [Zero-Alloc Buffers & Projections](key-mapping-and-projections.md)).
-    * **Pure Java 25**: `ImpulseVmInterpreter.execute(programSeg, instructionCount, snapshot, input, arena)` and `ImpulseStatement.execute()` operate over off-heap `MemorySegment` slices (`VmStateLayout.VM_STATE_LAYOUT` and `OffHeapBitSet`), recycling bitset handles (`acquireBitset()` / `releaseBitset()`) and ping-ponging frontiers in place via `OP_SWAP_REG`.
-3. **Lock-Free Concurrency**: Because `.imps` snapshots are read-only and each query runs in its own caller-supplied workspace and 640-byte register frame, OS threads or Java Virtual Threads execute concurrently over the same snapshot without locks or GC pauses.
+    * **C / C++20 C-ABI (`impulse_vm.h`)**: The caller placement-initializes a 128B-aligned `scratch_buf` once per worker thread (`impulse_workspace_init`) and passes `(scratch_ws, result_buf)` into `impulse_vm_execute` (or uses `impulse_stmt_prepare` / `impulse_stmt_buffer_size` / `impulse_stmt_execute`, see [Zero-Alloc Buffers & Projections](key-mapping-and-projections.md)).
+    * **Pure Java 25**: `ImpulseWorkspace`, `ImpulseMemoryPlanner`, and `ImpulseInterpreter` operate over caller-owned off-heap `MemorySegment` slices, resetting workspaces between queries in $O(1)$ via `frontier_epoch++` with zero bytes zeroed.
+3. **Lock-Free Concurrency**: Because `.imps` snapshots are read-only and each query runs in its own caller-supplied workspace and 256-byte hot frame, OS threads or Java Virtual Threads execute concurrently over the same snapshot without locks or GC pauses.
 
 ---
 
-## 8. Transformation 6: The 640-Byte Register VM & Java 25 `MethodHandle` JIT
+## 8. Transformation 6: The 256-Byte 3-Bank Register VM & Java 25 `MethodHandle` JIT
 
 Once the graph layout is contiguous and cache-aligned, the execution engine itself must not become the bottleneck:
 
-* **640-Byte Cache-Aligned Register Frame (`impulse_vm_state_t`)**: Inspired by the Lua VM, `ImpulseVM` uses 64 general-purpose registers (`R0`..`R63`) and fixed 64-bit `impOps` instructions (`opcode[8] | flags[8] | dst_reg[16] | payload[32]`). The entire VM execution state is exactly **640 bytes** (10 CPU cache lines), staying hot in L1 cache throughout execution.
-* **Java 25 `MethodHandle` Combinator JIT (`ImpulseMethodHandleCompiler` & `ShaderCompiler`)**: Instead of interpreting bytecode in a `switch` loop at query time, the Pure Java 25 engine compiles `impOps` programs and stream-walk filter/projection shaders (`OP_CSR_WALK_STREAM`, `OP_CSC_WALK_STREAM`) into trees of `java.lang.invoke.MethodHandle` combinators using `MethodHandles.insertArguments` and `MethodHandles.foldArguments`. When invoked, the JVM's **C2 JIT compiler** constant-folds the register offsets and inlines the entire chain of shader operations into a single contiguous block of native machine code with **zero interpreter dispatch overhead**.
+* **256-Byte Cache-Aligned Register Frame (`impulse_vm_state_t`)**: Inspired by the Lua VM, `ImpulseVM` v0.11 uses three statically typed 16-register banks (`R0..R15` scalars, `F0..F15` frontiers, `V0..V15` vectors) and fixed 64-bit nibble-encoded `impOps` words (`80` active opcodes + `0xFF`, `493` active subops / `494` total). The entire VM execution state is exactly **256 bytes** (4 CPU cache lines), staying hot in L1 cache throughout execution.
+* **Java 25 `MethodHandle` Combinator JIT (`ImpulseMethodHandleCompiler`)**: Instead of interpreting bytecode in a `switch` loop at query time, the Pure Java 25 engine compiles `(opcode, subop, flags)` tuples and lexical morsel bodies (`OP_WALK_MORSEL`, `OP_FILTER_MORSEL`) into trees of monomorphic leaf `java.lang.invoke.MethodHandle` combinators using `MethodHandles.insertArguments` and `MethodHandles.foldArguments`. When invoked, the JVM's **C2 JIT compiler** constant-folds the register offsets and inlines the entire chain of morsel operations into contiguous native machine code with **zero interpreter dispatch overhead**.

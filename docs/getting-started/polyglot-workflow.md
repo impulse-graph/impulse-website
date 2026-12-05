@@ -196,7 +196,7 @@ with Snapshot("commerce.imps") as snap:
     )
 ```
 
-Because both the Pure JVM runtime and the Python/C++20 runtime are continuously verified against the [Four-Way Polyglot Validation Suite](../contributing/polyglot-validation.md) (`531` `.impas` vectors across `166/166` opcodes), feature logic developed in Python notebooks behaves identically when promoted to Java or Rust production services.
+Because both the Pure JVM runtime and the Python/C++20 runtime are continuously verified against the [Four-Way Polyglot Validation Suite](../contributing/polyglot-validation.md) (`80/80` active opcodes + `0xFF` and `493/493` active subops / `494` total), feature logic developed in Python notebooks behaves identically when promoted to Java or Rust production services.
 
 ---
 

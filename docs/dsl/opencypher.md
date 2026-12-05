@@ -55,7 +55,7 @@ To guarantee sub-millisecond latency and deterministic memory bounds, the compil
 ## 2. `WHERE` Predicates & `RETURN` Projections
 
 * **Seed Anchoring (`WHERE u._key = $key` or `WHERE u.id = $id`)**: Constraining the starting node variable anchors the initial traversal frontier to that key or dense node ID.
-* **Inline Node & Edge Attribute Filtering**: Predicates on edge variables (`t.amount >= $minAmt`) or node variables (`a.balance > 0`) compile directly into vectorized [Google CEL](cel.md) shaders (`OP_CSR_WALK_FILTERED` / `OP_NODE_FILTER`) evaluated inline during the CSR/CSC walk step.
+* **Inline Node & Edge Attribute Filtering**: Predicates on edge variables (`t.amount >= $minAmt`) or node variables (`a.balance > 0`) compile directly into vectorized [Google CEL](cel.md) predicates (`OP_WALK_FILTERED` `0x31`, `OP_NODE_FILTER` `0x44`, or lexical morsels `OP_WALK_MORSEL` / `OP_FILTER_MORSEL` `0x35`–`0x36`) evaluated inline during the walk step.
 * **`RETURN` Target Frontier Projections**:
     * `RETURN c` (or `RETURN c.id`): Projects the surviving **target domain node frontier** into a zero-copy result set (`BitSetRowReader` yielding surviving dense node IDs in Java, `List[int]` in Python `snap.cypher(...)`, or bitset words in C-ABI `impulse_stmt_column_data(stmt, 0)`).
     * `RETURN count(c)`: Computes the scalar cardinality or aggregate of the surviving target frontier (`OP_SET_CARDINALITY` / `OP_VECTOR_REDUCE_SUM` / `OP_COLLECT_VALUE_MAP`) without materializing full arrays.
@@ -72,23 +72,38 @@ To guarantee sub-millisecond latency and deterministic memory bounds, the compil
 
 ## 3. Running openCypher Across Languages
 
-=== "Java 25 (`ImpulseStatement`)"
+=== "Java 25 (`GraphContext.impCypher`)"
     ```java
     String cypher = """
         MATCH (d:Disease)-[:DdG]->(g:Gene)<-[:CuG]-(c:Compound)
-        WHERE d.id = $diseaseId
+        WHERE d.id = $seed
         RETURN c
         """;
 
-    try (ImpulseStatement stmt = snap.prepare(cypher)) {
-        stmt.bindNode("diseaseId", 42L);
+    try (GraphContext ctx = GraphContext.open(Path.of("hetionet.imps"))) {
+        QueryResult res = ctx.impCypher(cypher, QueryParams.builder().bindNode("seed", 42L).build());
 
-        try (RowReader rows = stmt.execute()) {
+        try (RowReader rows = res.rows()) {
             while (rows.next()) {
                 long compoundDenseId = rows.getNodeId(0);
                 System.out.println("Compound ID: " + compoundDenseId);
             }
         }
+    }
+    ```
+
+=== "Kotlin (`ctx.impCypher`)"
+    ```kotlin
+    val cypher = """
+        MATCH (d:Disease)-[:DdG]->(g:Gene)<-[:CuG]-(c:Compound)
+        WHERE d.id = $seed
+        RETURN c
+    """.trimIndent()
+
+    ImpulseContexts.withContext(Path.of("hetionet.imps")) { ctx ->
+        val compounds: Set<Int> = ctx.impCypher(cypher) {
+            bindNode("seed", 42L)
+        }.toBitSet().toSet()
     }
     ```
 

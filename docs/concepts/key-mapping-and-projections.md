@@ -67,5 +67,5 @@ Caller-Provided Memory Buffer (buf, buf_len):
 
 ## Next Steps
 
-* **[Compiler Pipeline & ImpulseVM](compiler-architecture.md)**: See how queries are optimized using snapshot metadata and executed on the 64-register VM.
+* **[Compiler Pipeline & ImpulseVM](compiler-architecture.md)**: See how queries are optimized using snapshot metadata and executed on the 3-bank register VM (`R0..R15`, `F0..F15`, `V0..V15`).
 * **[C-ABI Kernel & VM Reference](../reference/c-abi.md)**: Full struct and function signatures for `impulse_stmt_*` and `impulse_snapshot_*`.

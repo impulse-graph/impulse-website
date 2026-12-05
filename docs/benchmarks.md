@@ -54,12 +54,19 @@ In head-to-head full-graph Breadth-First Search (BFS) from Hub Node 0 (`35,016,1
 | **Impulse Pure Java 25 VM (Baseline)** | 10 Threads | `1,130 ms` | `272.24 ms` | `48.8x` | `1.87x` |
 | **Impulse Pure Java 25 VM (Optimized)** | 10 Threads | `942 ms` | **`240.29 ms`** | **`55.4x`** | **`1.65x` of C++20** |
 
-### 1.3 Connected Components (`OP_CC_AFFOREST`) & PageRank (`OP_MXV`) on `twitter-2010`
+### 1.3 Connected Components (`OP_GRAPH_KERNEL.cc_afforest`) & PageRank (`OP_SPMV`) on `twitter-2010`
 
-| GAPBS Algorithm Workload (`twitter-2010.imps`, 10 Threads) | Stock GAPBS C++ (10T) | Impulse Native C++20 (`impulse_vm.cpp`) | Impulse Java VM (HotSpot C2) | Impulse Java VM (Graal JIT) | Notes / Primary Kernel |
+| GAPBS Algorithm Workload (`twitter-2010.imps`, 10 Threads) | Stock GAPBS C++ (10T) | Impulse Native C++20 | Impulse Java VM (HotSpot C2) | Impulse Java VM (Graal JIT) | Notes / Primary Kernel |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| **Connected Components (CC)** *(39,681,514 components)* | `138.69 ms` | `156.73 ms` | `349.60 ms` | **`311.23 ms`** | Afforest neighbor sampling + lock-free Union-Find (`OP_CC_AFFOREST`) |
-| **PageRank (PR, per iteration)** *(10 Iterations)* | `2,286.45 ms` | `1,940.12 ms` | `1,890.30 ms` | **`1,680.10 ms`** | CSR/CSC SpMV pull accumulation (`OP_MXV` + `jdk.incubator.vector`) |
+| **Connected Components (CC)** *(39,681,514 components)* | `138.69 ms` | `156.73 ms` | `349.60 ms` | **`311.23 ms`** | Afforest neighbor sampling + lock-free Union-Find (`OP_GRAPH_KERNEL.cc_afforest`) |
+| **PageRank (PR, per iteration)** *(10 Iterations)* | `2,286.45 ms` | `1,940.12 ms` | `1,890.30 ms` | **`1,680.10 ms`** | CSR/CSC SpMV pull accumulation (`OP_SPMV` + `jdk.incubator.vector`) |
+
+### 1.4 `v0.11.0` ISA E2E Graph500 Parity Benchmark (`16,384` Nodes, `261,829` Edges)
+
+| Workload (`v0.11.0` `.impb`) | Native C++20 (`-O3`) | Pure Java 25 (`ImpulseInterpreter`) | Verified Cardinality |
+| :--- | :---: | :---: | :---: |
+| **2-Hop Traversal (`2hop`)** | `142.96 µs` | **`107.63 µs`** | `10,308` (exact match) |
+| **Full-Graph Fixpoint BFS (`bfs`)** | **`171.58 µs`** | `181.38 µs` | `10,918` (exact match) |
 
 ### Why Native C++20 Retains a `1.5x–2.0x` (`1.65x`) Edge on Full-Graph BFS
 Java Flight Recorder (**JFR**) allocation profiling and `-XX:+PrintCompilation` confirm that **zero `java.lang.Object` heap allocations** occur inside the Java 25 BFS inner loop. The residual `1.65x` speed advantage of the native C++20 kernel comes down to three low-level runtime invariants that the JVM cannot completely elide in data-dependent CSR loops:

@@ -32,7 +32,7 @@ with ImpulseGnnDataset("graph.imps", relation_index=0) as dataset:
 With the snapshot mapped, `impulse-gnn` delegates sampling and sparse exports to the C-ABI kernel:
 
 * **$k$-Hop Neighborhood Sampling (`ImpulseNeighborSampler`)**: Calls `snapshot.sample_neighbors` in C++ over the CSR arrays rather than Python loops.
-* **Subgraph Filtering (Planned)**: `OP_CSR_WALK_STREAM` supports CEL edge/node predicates in `ImpulseVM`; exposing it directly on `ImpulseNeighborSampler` is planned.
+* **Subgraph Filtering (Planned)**: `OP_WALK_FILTERED` (`0x31`) and lexical morsels (`OP_WALK_MORSEL` `0x35`) support CEL edge/node predicates in `ImpulseVM`; exposing them directly on `ImpulseNeighborSampler` is planned.
 * **Structural Features**: Compute reachability, degrees, connected components, or `ImpK` features in `ImpulseVM` and pass the result straight into PyTorch.
 * **GPU Sliced ELLPACK (`0x05`)**: `create_sliced_ellpack_matrix` packs CSR into 2D tiles for coalesced GPU reads on power-law graphs.
 

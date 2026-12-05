@@ -12,21 +12,21 @@ ImpK treats graph relations as sparse adjacency matrices, node frontiers as dens
 
 ### Statement Operations
 
-| ImpK Statement | Operation | Lowered `impOps` Bytecode |
+| ImpK Statement | Operation | Lowered `impOps` v0.11 Bytecode |
 | :--- | :--- | :--- |
-| `y = A * x` | Semiring Matrix-Vector Product (SpMV) | `OP_MXV` (`0x41`) |
-| `z = x + y` | Element-wise Vector Addition | `OP_EWISE_ADD` (`0x43`) |
-| `z = x * y` | Element-wise Vector Multiplication | `OP_EWISE_MULT` (`0x44`) |
-| `p = pagerank(A, x, 0.85)` | PageRank ($k$ iterations, damping $\alpha$) | `OP_MXV` + vector scale & bias loop |
-| `cc = afforest(A)` | Afforest / FastSV Connected Components | `OP_CC_AFFOREST` (`0x40`) |
-| `d = degree(A)` | Out-Degree Vector Projection | `OP_DEGREE_STREAM` (`0x4A`) |
-| `top = topk(v, 10)` | Top-$K$ Value & Node Selection | `OP_TOPK` (`0x34`) |
+| `y = A * x` | Semiring Matrix-Vector Product (SpMV) | `OP_SPMV` (`0x34`) |
+| `z = x + y` | Element-wise Vector Addition | `OP_VEC_MATH_ARITH.add` (`0x48`) |
+| `z = x * y` | Element-wise Vector Multiplication | `OP_VEC_MATH_ARITH.mul` (`0x48`) |
+| `p = pagerank(A, x, 0.85)` | PageRank ($k$ iterations, damping $\alpha$) | `OP_SPMV` (`0x34`) + `OP_VEC_MATH_ARITH` loop |
+| `cc = afforest(A)` | Afforest / FastSV Connected Components | `OP_GRAPH_KERNEL.cc_afforest` (`0x3B`) |
+| `d = degree(A)` | Out-Degree Vector Projection | `OP_DEGREE` (`0x33`) |
+| `top = topk(v, 10)` | Top-$K$ Value & Node Selection | `OP_TOP_K` (`0x53`) |
 
 ---
 
 ## 2. Multi-Lane Bit-Sliced SpMM & Vector Operations
 
-ImpK provides first-class operations for 64-lane bit-sliced contingency screening (`0xC0`..`0xC9`) and hybrid vector search (`0xCA`..`0xCB`):
+ImpK provides first-class operations for 64-lane bit-sliced contingency screening (`0x60`–`0x67`) and hybrid vector search (`0x69`–`0x6A`):
 
 ```
 // 1. Seed up to 64 independent query lanes
@@ -83,32 +83,52 @@ impulse-graph run --snapshot production.imps --bytecode algorithm.impb
 
 In-process compilation and execution of `.impk` scripts is supported directly through the C-ABI (`IMPULSE_LANG_IMPK`), C++20 `impulse::impk::ImpKCompiler`, and Java 25 `ImpKCompiler`:
 
-=== "Java 25 (`ImpKCompiler`)"
+=== "Java 25 (`GraphContext.impK`)"
     ```java
-    // Compile and execute ImpK scripts directly in-process
-    String script = "y = FOLLOWS * x\n";
-    CompiledQuery query = ImpKCompiler.compileToExecutable(script, snapshot, arena);
-    Object result = query.execute(snapshot, inputNodeId, arena);
+    try (GraphContext ctx = GraphContext.open(Path.of("accounts.imps"))) {
+        // 1. Typed DECIMAL(P, S) columnar arithmetic & reduction
+        QueryResult total = ctx.impK("""
+            bal : DECIMAL(10, 2) = load("Account", "balance");
+            total = sum(bal);
+            """);
+        System.out.println("Total: " + total.toDecimal64().toBigDecimal());
+
+        // 2. 64-lane boolean SpMM + quorum
+        QueryResult quorum = ctx.impK("""
+            F0 = lane_seeds([0, 1])
+            F1 = lane_spmm(KNOWS, F0, false)
+            B  = lane_quorum(F1, 2)
+            """);
+        System.out.println("Quorum matches: " + quorum.count());
+    }
     ```
 
-=== "C / C++20 (`impulse_compile_and_execute`)"
+=== "Kotlin (`ctx.impK`)"
+    ```kotlin
+    ImpulseContexts.withContext(Path.of("accounts.imps")) { ctx ->
+        val total = ctx.impK("""
+            bal : DECIMAL(10, 2) = load("Account", "balance");
+            total = sum(bal);
+        """.trimIndent()).toDecimal64()
+    }
+    ```
+
+=== "C / C++20 (`impulse_vm.h`)"
     ```c
     #include "impulse_vm.h"
 
-    const char* impk_script = "y = FOLLOWS * x\n";
+    // Assemble or compile .impk -> .impb, plan memory once, and execute with caller buffers:
+    impulse_vm_memory_plan_t plan = {0};
+    impulse_vm_plan_memory(impb_bytes, impb_len, snap, /*max_dop=*/ 1, &plan);
 
-    impulse_vm_state_t state = {0};
-    state.query_context = impulse_vm_context_create(snap);
+    impulse_vm_workspace_t* ws = NULL;
+    impulse_workspace_init(aligned_scratch_buf, plan.guaranteed_scratch_bytes, &ws);
 
-    impulse_vm_status_t status = impulse_compile_and_execute(
-        snap,
-        impk_script,
-        IMPULSE_LANG_IMPK,
-        &state,
-        /*input_seed=*/ 42
+    size_t result_bytes = 0;
+    impulse_vm_status_t status = impulse_vm_execute(
+        impb_bytes, impb_len, snap, /*params=*/ NULL,
+        ws, aligned_result_buf, plan.max_result_bytes, &result_bytes
     );
-
-    impulse_vm_context_destroy((impulse_vm_context_t*)state.query_context);
     ```
 
 !!! note "Compile-Time Annotations Roadmap"

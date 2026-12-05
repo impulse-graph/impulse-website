@@ -11,9 +11,9 @@ This page maps each architectural decision in `.imps`, `ImpulseVM`, and the `Imp
 ```mermaid
 flowchart LR
     P1["Sparse Algebra & GraphBLAS\nKepner '16 • Buluç '11 • Gondran '08"] --> IR["Kleisli Semiring IR\nImpK • ImpLog • ImpScheme"]
-    P2["HPC Graph Traversal\nBeamer '12 • Shun '13 • Sutton '18 • Then '14"] --> KRN["Direction-Opt & Multi-Lane\nOP_CSR/CSC_WALK • OP_CC_AFFOREST\nTYPE_LANE_FRONTIER (0xC0..0xC9)"]
-    P3["Register VMs & Partial Eval\nIerusalimschy '05 • Shi '08 • Futamura '71"] --> VM["64-Register ImpulseVM\n640B Frame • MethodHandle JIT"]
-    P4["Disk-Aligned ANN Search\nSubramanya '19 (DiskANN) • Jégou '11"] --> VEC["Section 2.6 Vamana ANN (0x08)\nBQ1/SQ8/FP16 + Rerank (0xCA..0xCB)"]
+    P2["HPC Graph Traversal\nBeamer '12 • Shun '13 • Sutton '18 • Then '14"] --> KRN["Direction-Opt & Multi-Lane\nOP_WALK • OP_GRAPH_KERNEL\nMulti-Lane Frontiers (0x60..0x6F)"]
+    P3["Register VMs & Partial Eval\nIerusalimschy '05 • Shi '08 • Futamura '71"] --> VM["3-Bank ImpulseVM\n256B Frame • MethodHandle JIT"]
+    P4["Disk-Aligned ANN Search\nSubramanya '19 (DiskANN) • Jégou '11"] --> VEC["Section 2.6 Vamana ANN (0x08)\nBQ1/SQ8/FP16 + Rerank (0x69..0x6A)"]
     P5["Columnar Storage & RUM\nAthanassoulis '16 • Abadi '08 • Cuthill '69"] --> FMT["128B C-ABI .imps Format\nSoA • Zone Maps • RCM • RCU"]
     P6["PL Theory, Datalog & WCOJ\nMoggi '91 • Wadler '90 • Girard '87 • Ngo '12"] --> OPT["Multiplicity Simplification\nDeforestation & Linear Buffers"]
 ```
@@ -28,11 +28,11 @@ Rigorous systems engineering separates well-established algorithms from genuinel
 | :--- | :--- | :--- | :--- |
 | **Multiplicity-Driven Bytecode Simplification** | **Novel Compiler Optimization** | Distant analogue in SQL foreign-key join elimination | Exploits exact immutable `.imps` catalog degree bounds ($1:1, 1:N, N:1$) in `InjectiveDeduplicationBypassPass` and `KernelFusionPass` to statically elide monoid folds, deduplication, and intermediate bitsets. |
 | **128-Byte C-ABI `.imps` Multi-Domain Snapshot** | **Novel Format Specification** | Apache Arrow IPC (tabular), GAPBS `.sg` (single-matrix) | Unifies independent per-domain dense IDs ($0 \dots N_d-1$, `uint16`/`32`/`64`), CSR/CSC matrices, SoA nullable columns, MPH key indices, and Vamana ANN slabs in one `mmap`-ready file. |
-| **Fused Vamana ANN $\to$ 64-Lane Quorum Walk** | **Novel Hybrid Graph-Vector ISA** | DiskANN (Subramanya '19) + MS-BFS (Then '14) | `OP_VECTOR_ANN_SEARCH (flags=1)` (`0xCA`) seeds 64 ANN anchors directly into `TYPE_LANE_FRONTIER`, walks $h$ hops in one CSR pass (`0xC3`), filters consensus bridges via `popcount >= q` (`0xC6`), and SIMD-reranks (`0xCB`). |
-| **Four-Way `ICTX` v1 Deterministic VM Parity** | **Novel Polyglot Verification Architecture** | McKeeman '98; Yang et al. '11 (CSmith) | Enforces bitwise register, PC, flag, and SHA-256 `ICTX` v1 state-hash identity across C++ (`-O3`/`-O0`), Pure Java 25 FFM, and a pure functional OCaml reference oracle across 166 opcodes. |
-| **Direction-Optimizing Push / Pull** | **Established Algorithm** | Beamer et al. (SC '12); Shun & Blelloch (PPoPP '13) | Adapted to cross-domain heterogeneous relations ($D_{\text{Src}} \to D_{\text{Dst}}$) with compile-time and runtime density switching (`OP_ADAPTIVE_WALK`). |
-| **Subgraph-Sampled Connected Components** | **Established Algorithm** | Sutton, Ben-Nun & Barak (IPDPS '18 — Afforest) | Implemented directly as a zero-allocation VM instruction (`OP_CC_AFFOREST`) in both C++20 OpenMP and Pure Java 25 FFM. |
-| **64-Register Bytecode VM + `MethodHandle` JIT** | **Established VM Techniques** | Lua 5.0 (Ierusalimschy '05); Futamura '71; Truffle ('13) | Specializes 64-bit `impOps` and CEL shaders into `java.lang.invoke.MethodHandle` trees compiled by standard OpenJDK C2 without requiring GraalVM or JNI. |
+| **Fused Vamana ANN $\to$ 64-Lane Quorum Walk** | **Novel Hybrid Graph-Vector ISA** | DiskANN (Subramanya '19) + MS-BFS (Then '14) | `OP_VECTOR_ANN_SEARCH` (`0x69`) seeds 64 ANN anchors directly into a multi-lane frontier, walks $h$ hops in one CSR pass (`OP_LANE_WALK` `0x63`), filters consensus bridges via `popcount >= q` (`0x65`), and SIMD-reranks (`OP_VECTOR_RERANK` `0x6A`). |
+| **Four-Way Dual `ICTX` v2 Deterministic VM Parity** | **Novel Polyglot Verification Architecture** | McKeeman '98; Yang et al. '11 (CSmith) | Enforces bitwise register, PC, flag, and `XXH3-64` (64-bit) Dual `ICTX` v2 (logical + physical) state-hash identity across C++ (`-O3`/`-O0`), Pure Java 25 FFM, and a pure functional OCaml reference oracle across all 80 active opcodes + `0xFF` (493 active subops / 494 total). |
+| **Direction-Optimizing Push / Pull** | **Established Algorithm** | Beamer et al. (SC '12); Shun & Blelloch (PPoPP '13) | Adapted to cross-domain heterogeneous relations ($D_{\text{Src}} \to D_{\text{Dst}}$) with compile-time and runtime density switching (`OP_WALK.auto`, `0x30`). |
+| **Subgraph-Sampled Connected Components** | **Established Algorithm** | Sutton, Ben-Nun & Barak (IPDPS '18 — Afforest) | Implemented directly as a zero-allocation VM instruction (`OP_GRAPH_KERNEL.cc_afforest`, `0x3B`) in both C++20 OpenMP and Pure Java 25 FFM. |
+| **3-Bank Register Bytecode VM + `MethodHandle` JIT** | **Established VM Techniques** | Lua 5.0 (Ierusalimschy '05); Futamura '71; Truffle ('13) | Specializes 64-bit nibble `impOps` and lexical morsels into `java.lang.invoke.MethodHandle` trees compiled by standard OpenJDK C2 without requiring GraalVM or JNI. |
 | **Lock-Free Snapshot Rotation** | **Established Concurrency Pattern** | McKenney & Slingwine '98 (RCU); Athanassoulis '16 (RUM) | Paired with JDK Foreign Function & Memory `Arena.ofShared()` epoch reference counting (`SnapshotLifecycleManager`) for zero-segfault unmapping. |
 
 ---
@@ -59,15 +59,15 @@ While **HNSW** (Malkov & Yashunin, TPAMI '20) is the standard in-RAM mutable vec
 **Vamana / DiskANN** (Jayaram Subramanya et al., NeurIPS '19) instead builds a **single-layer, bounded-out-degree ($R$) directed proximity graph** rooted at the global dataset medoid using two-pass $\alpha$-RNG robust pruning ($\alpha \ge 1.2$). Adding long-range routing edges directly into a single flat layer lets `.imps` Section 2.6 (`IMP_INDEX_VAMANA_ANN = 0x08`) pack the entire index into two **fixed-stride, 128-byte-aligned arrays**:
 
 1. **Adjacency Slab**: $N \times (R + 1) \times \texttt{uint32\_t}$ (zero pointer chasing; neighbor list of node $u$ is a single base-plus-stride slice).
-2. **Quantized Routing Slab**: Compact `BQ1` (1-bit), `SQ8` (8-bit), or `FP16` codes scanned in L1/L2 cache during beam search, deferring full `Float32[D]` loads to the final top-$K$ SIMD rerank (`OP_VECTOR_RERANK_DOT`, `0xCB`)—and pairing naturally with `--vamana-locality` BFS node reordering.
+2. **Quantized Routing Slab**: Compact `BQ1` (1-bit), `SQ8` (8-bit), or `FP16` codes scanned in L1/L2 cache during beam search, deferring full `Float32[D]` loads to the final top-$K$ SIMD rerank (`OP_VECTOR_RERANK`, `0x6A`)—and pairing naturally with `--vamana-locality` BFS node reordering.
 
-### 3.3 Why a 64-Register VM (`ImpulseVM`) Instead of a Stack Bytecode Machine
+### 3.3 Why a 3-Bank Register VM (`ImpulseVM`) Instead of a Stack Bytecode Machine
 
-Stack virtual machines (JVM bytecode, WebAssembly, Python CPython, SQLite pre-VDBE register rewrite) push and pop operands implicitly, inflating instruction dispatch counts and memory traffic for binary operations. Following **Lua 5.0** (Ierusalimschy et al., 2005) and **Shi et al.** (ACM TACO 2008)—and echoing SQLite 3's own migration from a stack VDBE to a register VDBE—`ImpulseVM` encodes explicit register operands (`R0`..`R63`) inside fixed 64-bit `impOps` words:
+Stack virtual machines (JVM bytecode, WebAssembly, Python CPython, SQLite pre-VDBE register rewrite) push and pop operands implicitly, inflating instruction dispatch counts and memory traffic for binary operations. Following **Lua 5.0** (Ierusalimschy et al., 2005) and **Shi et al.** (ACM TACO 2008)—and echoing SQLite 3's own migration from a stack VDBE to a register VDBE—`ImpulseVM` v0.11 encodes explicit 4-bit bank register operands (`R0..R15`, `F0..F15`, `V0..V15`) inside fixed 64-bit nibble-encoded `impOps` words:
 
-* Loop-invariant frontiers, bitsets, and scalar thresholds stay pinned in named registers across fixed-point loops without repeated `LOAD`/`PUSH`/`POP` instructions.
-* The entire 64-register architectural state (`impulse_vm_state_t`) occupies **640 bytes (10 cache lines)**, staying hot in L1 data cache.
-* In Pure Java 25, `ImpulseMethodHandleCompiler` applies the **First Futamura Projection** (partial evaluation of an interpreter with respect to a fixed `impOps` program via `MethodHandle` combinators), enabling HotSpot C2 to inline per-edge CEL shaders into register-allocated machine code.
+* Loop-invariant frontiers, vectors, and scalar thresholds stay pinned in named bank registers across fixed-point loops without repeated `LOAD`/`PUSH`/`POP` instructions.
+* The entire architectural hot frame (`impulse_vm_state_t`) occupies **256 bytes (4 cache lines)**, staying hot in L1 data cache.
+* In Pure Java 25, `ImpulseMethodHandleCompiler` applies the **First Futamura Projection** (partial evaluation of an interpreter with respect to a fixed `impOps` program via monomorphic leaf `MethodHandle` combinators), enabling HotSpot C2 to inline lexical morsels into register-allocated machine code.
 
 ---
 
@@ -77,7 +77,7 @@ Stack virtual machines (JVM bytecode, WebAssembly, Python CPython, SQLite pre-VD
 
 1. **Jeremy Kepner, Peter Aaltonen, David Bader, Aydın Buluç, Franz Franchetti, John Gilbert, Dylan Hutchison, Manoj Kumar, Andrew Lumsdaine, Henning Meyerhenke, Scott McMillan, Carl Yang, Marcin Zalewski, and Timothy Mattson.** *"Mathematical Foundations of the GraphBLAS."* IEEE High Performance Extreme Computing Conference (**HPEC**), 2016.
     - **Core Result**: Formalizes graph algorithms (BFS, shortest paths, centrality, subgraphs) as sparse matrix-vector (`MxV` / `vXM`) and matrix-matrix (`MxM`) operations over algebraic semirings and masks.
-    - **Realization in Impulse**: Direct mathematical basis for the **ImpK (`.impk`)** DSL, `OP_MXV` / `OP_VXM` opcodes, and masked frontier propagation over CSR/CSC segments.
+    - **Realization in Impulse**: Direct mathematical basis for the **ImpK (`.impk`)** DSL, `OP_SPMV` (`0x34`) opcode, and masked frontier propagation over CSR/CSC/COO segments.
 
 2. **Aydın Buluç and John R. Gilbert.** *"The Combinatorial BLAS: Design, Implementation, and Applications."* The International Journal of High Performance Computing Applications (**IJHPCA**), 25(4):496–509, 2011.
     - **Core Result**: Demonstrates how customizable semiring `plus` ($\oplus$) and `times` ($\otimes$) combinators decouple parallel sparse matrix communication/storage from domain-specific graph logic.
@@ -101,11 +101,11 @@ Stack virtual machines (JVM bytecode, WebAssembly, Python CPython, SQLite pre-VD
 
 6. **Michael Sutton, Tal Ben-Nun, and Amnon Barak.** *"Optimizing Parallel Graph Connectivity Computation via Subgraph Sampling."* IEEE International Parallel and Distributed Processing Symposium (**IPDPS**), 2018 (**Afforest**).
     - **Core Result**: Sampling just $k = 2$ outgoing edges per vertex discovers the giant connected component in power-law graphs, allowing subsequent full-CSR sweeps to skip >90% of vertices already linked to the dominant root.
-    - **Realization in Impulse**: Directly implemented as `OP_CC_AFFOREST` across both C++20 and Pure Java 25 (`39,681,514` components on `twitter-2010` in `156.73 ms` C++ / `311.23 ms` Graal JIT).
+    - **Realization in Impulse**: Directly implemented as `OP_GRAPH_KERNEL.cc_afforest` (`0x3B`) across both C++20 and Pure Java 25 (`39,681,514` components on `twitter-2010` in `156.73 ms` C++ / `311.23 ms` Graal JIT).
 
 7. **Manuel Then, Moritz Kaufmann, Fernando Chirigati, Tuan-Anh Hoang-Vu, Kien Pham, Alfons Kemper, Thomas Neumann, and Huy T. Vo.** *"The More the Merrier: Efficient Multi-Source Graph Traversal."* Proceedings of the VLDB Endowment (**PVLDB**), 8(4):449–460, 2014 (**MS-BFS**).
     - **Core Result**: Packs multiple concurrent BFS frontiers into machine bit-width lanes (64/128/256/512 bits) so one CSR adjacency scan advances dozens of traversals simultaneously, turning memory-bound walks into compute-dense bitwise operations.
-    - **Realization in Impulse**: Core inspiration for `v0.10.0` **Multi-Lane Bit-Sliced Frontiers (`TYPE_LANE_FRONTIER = 0x10`, `0xC0`..`0xC9`)**, generalized in Impulse to support edge-outage trip masks (`OP_LANE_SET_EDGE_MASK`) for $N-1$/$N-2$ grid contingency sweeps and multi-anchor quorum filtering (`OP_LANE_FILTER_QUORUM`).
+    - **Realization in Impulse**: Core inspiration for **Multi-Lane Bit-Sliced Frontiers (`0x60`–`0x67`)** and **Lane-State Slabs (`0x6B`–`0x6E`)**, generalized in Impulse to support edge-outage trip masks (`OP_LANE_WALK` `0x63`) for $N-1$/$N-2$ grid contingency sweeps and multi-anchor quorum filtering (`OP_LANE_FILTER_QUORUM` `0x65`).
 
 8. **Yunming Zhang, Mengjiao Yang, Riyadh Baghdadi, Shoaib Kamil, Julian Shun, and Saman Amarasinghe.** *"GraphIt: A High-Performance Graph DSL."* Proceedings of the ACM on Programming Languages (**OOPSLA**), 2018.
     - **Core Result**: Separates declarative graph algorithm specification from physical optimization schedules (direction, parallelization, data layout, kernel fusion).
@@ -117,7 +117,7 @@ Stack virtual machines (JVM bytecode, WebAssembly, Python CPython, SQLite pre-VD
 
 9. **Roberto Ierusalimschy, Luiz Henrique de Figueiredo, and Waldemar Celes.** *"The Implementation of Lua 5.0."* Journal of Universal Computer Science (**J.UCS**), 11(7):1159–1176, 2005.
     - **Core Result**: Introduces a mainstream register-based bytecode virtual machine packing opcode and explicit register indices into fixed-width 32-bit words, sharply cutting instruction count per loop iteration compared to stack VMs.
-    - **Realization in Impulse**: Primary inspiration for `ImpulseVM`'s 64-register (`R0`..`R63`) architecture and fixed 64-bit `impOps` instruction format (`opcode[8] | flags[8] | dst[16] | payload[32]`).
+    - **Realization in Impulse**: Primary inspiration for `ImpulseVM`'s 3-bank (`R0..R15`, `F0..F15`, `V0..V15`) register architecture and fixed 64-bit nibble-encoded `impOps` instruction format.
 
 10. **Yunhe Shi, Kevin Casey, M. Anton Ertl, and David Gregg.** *"Virtual Machine Showdown: Stack Versus Registers."* ACM Transactions on Architecture and Code Optimization (**TACO**), 4(4), 2008 (extended from **ACM VEE** 2005).
     - **Core Result**: Demonstrates empirically that register bytecode architectures execute ~45% fewer VM instructions and reduce dispatch overhead, especially when paired with direct/computed-`goto` threading.
@@ -133,7 +133,7 @@ Stack virtual machines (JVM bytecode, WebAssembly, Python CPython, SQLite pre-VD
 
 12. **Suhas Jayaram Subramanya, Fnu Devvrit, Rohan Kadekodi, Ravishankar Krishnaswamy, and Harsha Vardhan Simhadri.** *"DiskANN: Fast Accurate Billion-Point Nearest Neighbor Search on a Single Node."* Advances in Neural Information Processing Systems (**NeurIPS**), 32, 2019.
     - **Core Result**: Introduces the single-layer **Vamana** $\alpha$-RNG graph ($\alpha > 1$ long-range pruning from the medoid) paired with compressed in-RAM routing codes and full-precision on-SSD vectors for low-hop, disk-friendly beam search.
-    - **Realization in Impulse**: Directly realized in `.imps` **Section 2.6 `IMP_INDEX_VAMANA_ANN` (`0x08`)**, `OP_VECTOR_ANN_SEARCH` (`0xCA`), and `impulse snapshot optimize --vamana-locality`.
+    - **Realization in Impulse**: Directly realized in `.imps` **Section 2.6 `IMP_INDEX_VAMANA_ANN` (`0x08`)**, `OP_VECTOR_ANN_SEARCH` (`0x69`), and `impulse snapshot optimize --vamana-locality`.
 
 13. **Yu. A. Malkov and D. A. Yashunin.** *"Efficient and Robust Approximate Nearest Neighbor Search Using Hierarchical Navigable Small World Graphs."* IEEE Transactions on Pattern Analysis and Machine Intelligence (**TPAMI**), 42(4):824–836, 2020.
     - **Core Result**: Establishes logarithmic-scaling navigable small-world proximity graphs for high-recall ANN search.
@@ -141,7 +141,7 @@ Stack virtual machines (JVM bytecode, WebAssembly, Python CPython, SQLite pre-VD
 
 14. **Hervé Jégou, Matthijs Douze, and Cordelia Schmid.** *"Product Quantization for Nearest Neighbor Search."* IEEE Transactions on Pattern Analysis and Machine Intelligence (**TPAMI**), 33(1):117–128, 2011.
     - **Core Result**: Pioneers asymmetric compressed-domain distance estimation during candidate search followed by exact reranking over top candidates.
-    - **Realization in Impulse**: Underpins Impulse's two-stage quantized beam routing (`BQ1` 1-bit hamming, `SQ8` 8-bit scalar, `FP16`) paired with exact SIMD `Float32[D]` reranking (`OP_VECTOR_RERANK_DOT`, `0xCB`).
+    - **Realization in Impulse**: Underpins Impulse's two-stage quantized beam routing (`BQ1` 1-bit hamming, `SQ8` 8-bit scalar, `FP16`) paired with exact SIMD `Float32[D]` reranking (`OP_VECTOR_RERANK`, `0x6A`).
 
 ---
 
@@ -181,11 +181,11 @@ Stack virtual machines (JVM bytecode, WebAssembly, Python CPython, SQLite pre-VD
 
 22. **Eugenio Moggi.** *"Notions of Computation and Monads."* Information and Computation, 93(1):55–92, 1991 (preliminary version **IEEE LICS**, 1989); and **Philip Wadler**, *"Deforestation: Transforming Programs to Eliminate Trees"*, Theoretical Computer Science, 73(2):231–248, 1990.
     - **Core Result**: Models effectful/weighted pipelines via Kleisli composition ($\mathbf{Kl}(M)$) and proves compile-time fusion laws eliminating intermediate data structures.
-    - **Realization in Impulse**: Formalizes Impulse's domain-to-domain fluent traversal model and `OP_CSR_WALK_2HOP` intermediate-frontier elimination.
+    - **Realization in Impulse**: Formalizes Impulse's domain-to-domain fluent traversal model and lexical morsel (`OP_WALK_MORSEL` / `OP_MORSEL_COMMIT`) intermediate-vector elimination.
 
 23. **Jean-Yves Girard.** *"Linear Logic."* Theoretical Computer Science, 50(1):1–101, 1987.
     - **Core Result**: Distinguishes unrestricted shared truth ($!A$, exponential modality) from single-use linear resources ($A \multimap B$) consumed without garbage collection.
-    - **Realization in Impulse**: Models the split between shared read-only `mmap` snapshots ($!\mathcal{G}$) and linearly recycled VM register scratch buffers (`R0`..`R63`).
+    - **Realization in Impulse**: Models the split between shared read-only `mmap` snapshots ($!\mathcal{G}$) and linearly recycled caller-owned `scratch_ws` frontier buffers (`F0..F15`).
 
 24. **Alfred Tarski.** *"A Lattice-Theoretical Fixpoint Theorem and its Applications"*, Pacific Journal of Mathematics, 5(2):285–309, 1955; **Patrick Cousot and Radhia Cousot**, *"Abstract Interpretation: A Unified Lattice Model for Static Analysis of Programs by Construction or Approximation of Fixpoints"*, **ACM POPL**, 1977; and **François Bancilhon**, *"Naive Evaluation of Recursively Defined Relations"*, 1986 (**Semi-Naive Datalog**).
     - **Core Result**: Guarantees unique least fixed points for monotonic operators over complete lattices and accelerates recursive Datalog rules via delta-frontier propagation.
@@ -213,7 +213,7 @@ Stack virtual machines (JVM bytecode, WebAssembly, Python CPython, SQLite pre-VD
 
 29. **William M. McKeeman.** *"Differential Testing for Software"*, Digital Technical Journal, 10(1):100–107, 1998; and **Xuejun Yang, Yang Chen, Eric Eide, and John Regehr**, *"Finding and Understanding Bugs in C Compilers"* (**CSmith**), **ACM PLDI**, 2011.
     - **Core Result**: Running randomized, grammar/contract-valid programs across independent compiler and VM implementations exposes subtle semantic, optimization, and corner-case bugs without requiring manual test oracles.
-    - **Realization in Impulse**: Directly drives `impulse-verification` (`four_way_validation.py`, `fuzz_vm_contracts.py`, `cross_compiler_parity.py`, and `cli_side_by_side_parity.py`), enforcing bitwise `ICTX` v1 consensus across C++ (`-O3`), C++ (`-O0`), Pure Java 25, and OCaml.
+    - **Realization in Impulse**: Directly drives `impulse-verification` (`four_way_validation.py`, `fuzz_vm_contracts.py`, `cross_compiler_parity.py`, and `cli_side_by_side_parity.py`), enforcing bitwise Dual `ICTX` v2 consensus across C++ (`-O3`), C++ (`-O0`), Pure Java 25, and OCaml.
 
 ---
 

@@ -30,11 +30,11 @@ can_view(U, D) :- can_edit(U, D).
 can_view(U, D) :- member(U, G), doc_viewer(D, G), !account_locked(U).
 ```
 
-| ImpLog Construct | Syntax | Compiled `ImpulseVM` Execution |
+| ImpLog Construct | Syntax | Compiled `ImpulseVM` v0.11 Execution |
 | :--- | :--- | :--- |
-| **Conjunction (Join)** | `H(X, Z) :- R1(X, Y), R2(Y, Z).` | Sequential CSR / CSC walk (`OP_CSR_WALK` / `OP_CSC_WALK`). |
-| **Disjunction (Union)**| `H(X, Y) :- R1(X, Y) ; R2(X, Y).`| Bitset union (`OP_SET_UNION` / `OP_ROARING_BITMAP_OR`). |
-| **Stratified Negation**| `H(X) :- R(X), !Banned(X).` | Bitset difference (`OP_ROARING_BITMAP_AND_NOT`). |
+| **Conjunction (Join)** | `H(X, Z) :- R1(X, Y), R2(Y, Z).` | Sequential layout-agnostic walk (`OP_WALK`, `0x30`). |
+| **Disjunction (Union)**| `H(X, Y) :- R1(X, Y) ; R2(X, Y).`| Frontier set union (`OP_SET_OP.union`, `0x22`). |
+| **Stratified Negation**| `H(X) :- R(X), !Banned(X).` | Frontier set difference (`OP_SET_OP.diff`, `0x22`). |
 | **Bound Query Goal** | `?- can_view("usr_alice", Doc).` | **Magic Sets** rewrite pushing the seed binding to the root walk. |
 | **Lattice Aggregation (Roadmap)** | `Dist(X, Y, min(C)) :- ...` | Monoidal in-flight reduction ($\bigoplus$) at target nodes (expressed via Fluent API `.outWithState`). |
 
@@ -43,11 +43,11 @@ can_view(U, D) :- member(U, G), doc_viewer(D, G), !account_locked(U).
 ## 2. Key Compiler Optimizations
 
 1. **Semi-Naïve Fixed-Point Evaluation ($\Delta \mathcal{S}_{t+1} = \tau(\Delta \mathcal{S}_t) \setminus \mathcal{S}_{\text{visited}}$)**:
-    * Recursive rules never re-traverse edges from already-visited nodes. Each iteration expands only the newly discovered delta frontier $\Delta \mathcal{S}_t$ and subtracts $\mathcal{S}_{\text{visited}}$ via a single `OP_ROARING_BITMAP_AND_NOT` instruction until $\Delta \mathcal{S}_{t+1} = \emptyset$.
+    * Recursive rules never re-traverse edges from already-visited nodes. Each iteration expands only the newly discovered delta frontier $\Delta \mathcal{S}_t$ and excludes $\mathcal{S}_{\text{visited}}$ via `OP_WALK` `.mask` exclusion or `OP_SET_OP.diff` (`0x22`) until $\Delta \mathcal{S}_{t+1} = \emptyset$.
 2. **Magic Sets Goal-Directed Rewriting**:
     * When a query binds a specific entity (e.g., `?- can_view("usr_alice", Doc)`), the compiler rewrites the recursive rules so `ImpulseVM` expands **only the subgraph reachable from `"usr_alice"`** rather than materializing group memberships for every user in the snapshot.
 3. **Lattice Datalog ($\text{Datalog}^\mathcal{L}$ — Planned Roadmap)**:
-    * Formal semiring aggregations (`min`, `max`, `sum`) inside recursive rule heads are scheduled for `v1.0.0`. In `v0.10.0`, monotonic reductions are evaluated with zero heap allocations using the Fluent Traversal API (`.outWithState(...)`) and VM opcodes `OP_CSR_WALK_REDUCE` / `OP_MXV`.
+    * Formal semiring aggregations (`min`, `max`, `sum`) inside recursive rule heads are scheduled for `v1.0.0`. Today, monotonic reductions are evaluated with zero heap allocations using the Fluent Traversal API (`.outWithState(...)`) and `OP_SPMV` (`0x34`) / `OP_WALK_MORSEL` + `OP_MORSEL_COMMIT` (`0x35`–`0x37`).
 
 ---
 
@@ -71,28 +71,22 @@ impulse run --snapshot production.imps --bytecode authz.impb --input-val 1042
 
 You can compile and execute `.implog` programs directly inside your application using the in-kernel compiler C-ABI (`IMPULSE_LANG_IMPLOG`), the C++20 `DatalogParser`, or by loading pre-assembled `.impb` bytecode in Java and polyglot SDKs:
 
-=== "C / C++20 (`impulse_compile_and_execute`)"
+=== "C / C++20 (`impulse_vm.h`)"
     ```c
     #include "impulse_vm.h"
 
-    const char* implog_rules =
-        "member(U, G) :- direct_member(U, G).\n"
-        "member(U, P) :- member(U, C), group_parent(C, P).\n"
-        "?- member(1042, G).\n";
+    // Compile .implog -> .impb, plan static workspace bounds, and execute with caller buffers:
+    impulse_vm_memory_plan_t plan = {0};
+    impulse_vm_plan_memory(impb_bytes, impb_len, snap, /*max_dop=*/ 1, &plan);
 
-    impulse_vm_state_t state = {0};
-    state.query_context = impulse_vm_context_create(snap);
+    impulse_vm_workspace_t* ws = NULL;
+    impulse_workspace_init(aligned_scratch_buf, plan.guaranteed_scratch_bytes, &ws);
 
-    // Compile .implog -> ImpScheme -> impOps and execute in a single call
-    impulse_vm_status_t status = impulse_compile_and_execute(
-        snap,
-        implog_rules,
-        IMPULSE_LANG_IMPLOG,
-        &state,
-        /*input_seed=*/ 1042
+    size_t result_bytes = 0;
+    impulse_vm_status_t status = impulse_vm_execute(
+        impb_bytes, impb_len, snap, &params,
+        ws, aligned_result_buf, plan.max_result_bytes, &result_bytes
     );
-
-    impulse_vm_context_destroy((impulse_vm_context_t*)state.query_context);
     ```
 
 === "Java 25 / Polyglot (Pre-Compiled `.impb` Bytecode)"

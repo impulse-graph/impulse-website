@@ -9,7 +9,7 @@ The **Impulse Graph Engine C-ABI Kernel** (`impulse-graph-core/impulse-cpp`) is 
 | Guide / Reference | Target Audience |
 | :--- | :--- |
 | **[Native CLI Optimization, Deep Audits & Signing](cli-reference.md)** | Offline `--rcm` / `--vamana-locality` layout optimization, `--quick-check` vs. `--deep-audit` validation, and Ed25519 snapshot signing. |
-| **[C-ABI & C++20 Reference](../../reference/c-abi.md)** | `impulse_graph.h`, `impulse_vm.h`, `impulse_index.h`, and C++20 `SnapshotView` / `MultiLaneBuilder` (`impulse_vm_fluent.hpp`). |
+| **[C-ABI & C++20 Reference](../../reference/c-abi.md)** | `impulse_graph.h`, `impulse_vm.h`, `impulse_index.h`, and `impulse_simd.h` (zero-allocation 2-buffer workspace, ImpScheme compiler, and prepared statements). |
 | **[Rust Crate Reference](../../reference/rust-api.md)** | `impulse-graph` crate (`SnapshotReader`, `Traversal`, `SnapshotWriter`, and `vamana` Section 2.6 ANN module). |
 | **[Go, .NET & Node.js SDKs](../../reference/polyglot-sdks.md)** | Idiomatic bindings via Go `CGo`, .NET 8+ `P/Invoke`, and Node.js/Bun/TypeScript `N-API`. |
 | **[CLI Reference (`impulse`)](../../reference/cli.md)** · **[Packages & Distribution](../../reference/packages.md)** | Complete command tree, static linking (`glibc` / `musl` / MSVC `/MT`), and SLSA Level 3 build attestations. |
@@ -83,26 +83,29 @@ In empirical benchmarks on the Hetionet biomedical graph (`47K` nodes, `2.25M` e
 | **.NET 8+** (`impulse-dotnet`) | `LibraryImport` P/Invoke (`IDisposable`) | `23.0 µs` | `+4.6 µs` | [.NET 8+ SDK Reference](../../reference/polyglot-sdks.md#2-net-8-c-sdk-impulsegraph-via-pinvoke) |
 | **Node.js / TS** (`impulse-node`) | `N-API` (`node-addon-api`) | `26.8 µs` | `+8.4 µs` | [Node.js SDK Reference](../../reference/polyglot-sdks.md#3-nodejs-bun-typescript-sdk-impulse-graph-via-n-api) |
 
-=== "C++20 (`SnapshotView` & Multi-Lane)"
+=== "C / C++20 (`impulse_vm.h`)"
 
     ```cpp
     #include "impulse_graph.h"
-    #include "impulse_vm_fluent.hpp"
+    #include "impulse_vm.h"
+    #include <vector>
 
     impulse_status_t st = IMPULSE_OK;
     impulse_snapshot_t* snap = impulse_snapshot_open("biomedical.imps", &st);
 
-    impulse::vm::SnapshotView view(snap);
+    // Compile ImpScheme SSA or openCypher once and execute in a caller-owned buffer
+    impulse_stmt_t* stmt = nullptr;
+    impulse_stmt_prepare(
+        snap,
+        "MATCH (g:Gene)-[:INTERACTS_GiG]->(:Gene)<-[:BINDS_CbG]-(c:Compound) WHERE g.id = $seed RETURN c",
+        &stmt
+    );
+    std::vector<uint8_t> buf(impulse_stmt_buffer_size(stmt));
+    impulse_stmt_bind_node(stmt, "$seed", 42);
+    impulse_stmt_execute(stmt, buf.data(), buf.size());
 
-    // Bit-sliced multi-lane traversal across 8 oncology target genes (0xC0..0xC9)
-    auto result = view.domain("Gene").multiLane()
-        .fromKeys({"BRCA1", "BRCA2", "EGFR", "MYC", "KRAS", "PIK3CA", "BRAF", "ERBB2"})
-        .out("INTERACTS_GiG")
-        .in("BINDS_CbG")
-        .whereQuorum(4)
-        .collect();
-
-    auto candidate_compounds = result.keysWithQuorum(4);
+    size_t n_hits = impulse_stmt_row_count(stmt);
+    impulse_stmt_finalize(stmt);
     impulse_snapshot_close(snap);
     ```
 
@@ -212,14 +215,14 @@ In empirical benchmarks on the Hetionet biomedical graph (`47K` nodes, `2.25M` e
 
 ---
 
-## 4. Specification Boundary & Cross-Runtime Bitwise Parity (`ICTX` v1)
+## 4. Specification Boundary & Cross-Runtime Bitwise Parity (Dual `ICTX` v2)
 
 Impulse Graph is defined by **two normative specifications** rather than a single codebase:
 
-1. **Binary Snapshot Format Specification (`.imps`)**: Fixed 4KB Page 0 header, Section 2 catalog, 128-byte-aligned CSR/CSC/SoA arrays, and Section 2.6 secondary/Vamana indices ([Format Specification](../../reference/spec/format-specification.md)).
-2. **`ImpulseVM` & `impOps` Bytecode Specification**: 64-register (`R0`..`R63`) virtual machine with 188 formal opcode contracts (`0x00`..`0xCB`) and the **`ICTX` v1 Deterministic State Hash** (`impulse_vm_state_hash_hex`, [VM Specification](../../reference/spec/vm-specification.md)).
+1. **Binary Snapshot Format Specification (`.imps` v0.11, `0x000B`)**: Fixed 4KB Page 0 header, Section 2 catalog, 128-byte-aligned CSR/CSC/COO/SoA arrays, and Section 2.6 secondary/Vamana indices ([Format Specification](../../reference/spec/format-specification.md)).
+2. **`ImpulseVM` v0.11 & `impOps` Bytecode Specification**: 3-bank (`R0..R15`, `F0..F15`, `V0..V15`) 256-byte hot-frame virtual machine with 80 active opcodes (`0x00`–`0x6F` + `0xFF`, 493 active subops / 494 total) and the **Dual `ICTX` v2 Deterministic State Digest** (`impulse_vm_compute_ictx_v2`, [VM Specification](../../reference/spec/vm-specification.md)).
 
-Because the format and VM semantics are specified independently of C++, the **[Pure Java 25 Engine](../java/index.md)** (`impulse-graph-java`) mounts the exact same `.imps` files via `java.lang.foreign.MemorySegment` without JNI and passes the **[Four-Way Polyglot Validation Suite](../../contributing/polyglot-validation.md)** with 100% bitwise-identical `ICTX` v1 state hashes alongside C++ (`-O3`), C++ (`-O0`), and the OCaml formal oracle. The same clean specification boundary also enables future standalone runtimes such as `wasm32-unknown-unknown` (`WASM-SIMD128`) or pure managed `.NET` without breaking `.imps` or `.impb` compatibility.
+Because the format and VM semantics are specified independently of C++, the **[Pure Java 25 Engine](../java/index.md)** (`impulse-graph-java`) mounts the exact same `.imps` files via `java.lang.foreign.MemorySegment` without JNI and passes the **[Four-Way Polyglot Validation Suite](../../contributing/polyglot-validation.md)** with 100% bitwise-identical Dual `ICTX` v2 state hashes alongside C++ (`-O3`), C++ (`-O0`), and the OCaml formal oracle. The same clean specification boundary also enables future standalone runtimes such as `wasm32-unknown-unknown` (`WASM-SIMD128`) or pure managed `.NET` without breaking `.imps` or `.impb` compatibility.
 
 ---
 

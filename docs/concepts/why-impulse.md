@@ -42,7 +42,7 @@ Rather than duplicating high-level query evaluators in each language, the archit
 flowchart LR
     FE["1. Frontends\nFluent API / openCypher\nImpK / ImpLog"] --> IR["2. Compiler IR\nImpScheme (.impscm)\nOptimization Passes"]
     IR --> OPS["3. 64-Bit Bytecode\nimpOps (.impb)"]
-    OPS --> VM["4. Pluggable Runtimes\nImpulseVM (R0..R63)\nJVM • C++20/C-ABI • OCaml"]
+    OPS --> VM["4. Pluggable Runtimes\nImpulseVM (R/F/V Banks)\nJVM • C++20/C-ABI • OCaml"]
 ```
 
 Cross-language compatibility reduces to one testable contract: given the same `.imps` file and `impOps` bytecode, every runtime—currently the **Pure JVM Engine** (`impulse-graph-java`), the **Native C++20 / C-ABI Engine** (`impulse-graph-core`), and the **OCaml Reference Oracle** (`impulse-ocaml`), with a clean specification boundary for future pure managed `.NET` or `WebAssembly` targets—produces bitwise-identical register values and status flags.
@@ -72,18 +72,18 @@ Java graph libraries were historically slow because they allocated millions of `
 Once the `.imps` layout and `ImpScheme` → `impOps` pipeline existed, additional capabilities mapped cleanly onto the same primitives:
 
 * **Datalog (`ImpLog`)**: Compiles recursive rules down to the VM's fixed-point bitset and CSR walk loops.
-* **GraphBLAS (`ImpK`)**: Maps sparse matrix-vector ops (`OP_MXV`) directly onto CSR/CSC arrays.
+* **GraphBLAS (`ImpK`)**: Maps sparse matrix-vector ops (`OP_SPMV`, `0x34`) directly onto CSR/CSC/COO arrays.
 * **Read-Only openCypher**: Compiles parameterized `MATCH ... WHERE ... RETURN` queries into the same IR.
-* **Language Ecosystems**: One C-ABI (`impulse_graph.h`) powers Python, Rust, Go, .NET (P/Invoke), Node.js, and C++; one pure JVM core powers Java, Kotlin, Scala 3, and Clojure—and new standalone runtimes only need to implement the 64-register `ImpulseVM` specification.
-* **Multi-Lane Bit-Sliced Execution (`v0.10.0`, `0xC0`..`0xC9`)**: Generalizes 1-bit frontiers to 8/16/32/64-bit `TYPE_LANE_FRONTIER` buffers for batched seeds and $N-1$ contingency walks without altering the 640-byte VM frame.
-* **Embedded Vamana ANN (`v0.10.0`, `0x08`, `0xCA`..`0xCB`)**: Adds a Section 2.6 Vamana index with `BQ1`/`SQ8`/`FP16` routing codes and two VM opcodes (`OP_VECTOR_ANN_SEARCH`, `OP_VECTOR_RERANK_DOT`) for hybrid graph-vector search.
+* **Language Ecosystems**: One C-ABI (`impulse_graph.h` / `impulse_vm.h`) powers Python, Rust, Go, .NET (P/Invoke), Node.js, and C++; one pure JVM core powers Java, Kotlin, Scala 3, and Clojure—and new standalone runtimes only need to implement the 80-opcode `ImpulseVM` v0.11 specification.
+* **Multi-Lane Bit-Sliced Execution & Lane-State Slabs (`0x60`..`0x6F`)**: Generalizes 1-bit frontiers to 8/16/32/64-bit bit-sliced frontiers and cache-line-capped numeric state slabs for batched seeds and $N-1$ contingency walks without expanding the 256-byte VM hot frame.
+* **Embedded Vamana ANN (`0x08`, `0x69`..`0x6A`)**: Adds a Section 2.6 Vamana index with `BQ1`/`SQ8`/`FP16` routing codes and two VM opcodes (`OP_VECTOR_ANN_SEARCH`, `OP_VECTOR_RERANK`) for hybrid graph-vector search.
 
 ---
 
 ## 5. Design Inspirations: SQLite and Lua
 
-* **SQLite**: Inspired the single-file embedded model, bytecode VM pipeline, `prepare` / `bind` / `execute` / `finalize` C-ABI lifecycle (with caller-allocated buffers sized via `impulse_stmt_buffer_size`), and test-first rigor (spec assembly vectors, 100% opcode coverage, and [Polyglot Validation](../contributing/polyglot-validation.md)).
-* **Lua 5+ / LuaJIT**: Inspired the 64-register VM (`R0`..`R63`) with fixed 64-bit instructions (`OP_CSR_WALK R5, R4, REL_0`), avoiding stack `PUSH`/`POP` traffic and keeping execution state inside a 640-byte register frame (`impulse_vm_state_t`).
+* **SQLite**: Inspired the single-file embedded model, bytecode VM pipeline, `prepare` / `bind` / `execute` / `finalize` C-ABI lifecycle (with caller-allocated buffers sized via `impulse_vm_plan_memory` / `impulse_stmt_buffer_size`), and test-first rigor (spec assembly vectors, 100% opcode & subop coverage, and [Polyglot Validation](../contributing/polyglot-validation.md)).
+* **Lua 5+ / LuaJIT**: Inspired the register-based VM (`R0..R15`, `F0..F15`, `V0..V15`) with fixed 64-bit nibble-encoded instructions (`OP_WALK.csr F1, F0, rel[0]`), avoiding stack `PUSH`/`POP` traffic and keeping execution state inside a 256-byte hot frame (`impulse_vm_state_t`).
 
 ---
 
