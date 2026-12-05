@@ -21,7 +21,7 @@ val cfg = GraphContextConfig.builder()
     .build()
 
 ImpulseContexts.withContext(Path.of("datasets/social.imps"), cfg) { ctx ->
-    val reachCypher = "MATCH (a:User)-[:KNOWS*]->(b:User) WHERE a.id = 0 RETURN b"
+    val reachCypher = "MATCH (a:User)-[:KNOWS*]->(b:User) WHERE a.id = $seed RETURN b"
     ctx.pinImpCypher(reachCypher)
 
     val reached: Set<Int> = ctx.impCypher(reachCypher) {

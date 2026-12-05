@@ -50,7 +50,7 @@ Any compiled query can be disassembled into canonical human-readable **ImpAsm v0
 Once emitted as fixed 8-byte little-endian nibble-encoded `impOps` v0.11 words (`[imm16_hi:16 | imm16_lo:16 | s2:4 | s3:4 | dst:4 | s1:4 | flags:4 | subop:4 | opcode:8]`), the program executes on **`ImpulseVM`**:
 
 ### 2.1 256-Byte Cache-Aligned Register Frame (`3 × 16` Banks: `R`, `F`, `V`)
-Inspired by Lua 5+ and LuaJIT, `ImpulseVM` is a **register-based virtual machine** rather than a stack machine. v0.11 partitions registers into three statically typed 16-register banks — **`R0..R15`** (64-bit scalars + Kleene 3VL validity mask & packed 4-bit `r_type_word`), **`F0..F15`** (epoch-tagged adaptive Tier-0/1/2 & multi-lane frontiers), and **`V0..V15`** (typed columnar vectors & lane-state slabs) — keeping the entire VM execution state (`impulse_vm_state_v11_t`) inside a single **256-byte frame (4 CPU cache lines)** resident in L1 cache.
+Inspired by Lua 5+ and LuaJIT, `ImpulseVM` is a **register-based virtual machine** rather than a stack machine. v0.11 partitions registers into three statically typed 16-register banks — **`R0..R15`** (64-bit scalars + Kleene 3VL validity mask & packed 4-bit `r_type_word`), **`F0..F15`** (epoch-tagged adaptive Tier-0/1/2 & multi-lane frontiers), and **`V0..V15`** (typed columnar vectors & lane-state slabs) — keeping the entire VM execution state (`impulse_vm_state_t`) inside a single **256-byte frame (4 CPU cache lines)** resident in L1 cache.
 
 ### 2.2 Pure Java 25 `MethodHandle` JIT Combinators
 In the Pure Java 25 engine (`impulse-graph-java`), queries do not sit inside a slow bytecode `switch` loop when evaluating per-edge or per-node filter/projection morsels (`OP_WALK_MORSEL`, `OP_FILTER_MORSEL`):
@@ -74,4 +74,4 @@ In the Pure Java 25 engine (`impulse-graph-java`), queries do not sit inside a s
 
 * **[Mathematical, Categorical & GraphBLAS Foundations](../academic.md)**: Formal semiring algebra, Grothendieck fibrations, $1:1 / 1:N / N:1$ multiplicity proofs, and the CSR/CSC/COO analytical cost model.
 * **[Research Literature & Design Lineage](../academic/literature-and-influences.md)**: Peer-reviewed papers behind register VMs, partial-evaluation JITs, direction-optimizing BFS, Afforest, and DiskANN/Vamana.
-* **[ImpulseVM & `impOps` ISA Specification](../reference/spec/vm-specification.md)**: Normative v0.11 bytecode instruction set reference (78 active opcodes `0x00`–`0x6F` + `0xFF`, 452 subops).
+* **[ImpulseVM & `impOps` ISA Specification](../reference/spec/vm-specification.md)**: Normative v0.11 bytecode instruction set reference (80 active opcodes `0x00`–`0x6F` + `0xFF`, 493 active subops / 494 total).

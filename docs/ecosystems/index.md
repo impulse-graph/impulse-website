@@ -57,7 +57,7 @@ Decoupling the binary data layout (`.imps`) and instruction set (`impOps`) from 
 * **Pure Managed `.NET` Runtime Track**: A pure C# implementation built on `System.IO.MemoryMappedFiles.MemoryMappedFile`, `Span<T>`, and `System.Runtime.Intrinsics.Vector512` can mount `.imps` files directly without P/Invoke native binaries.
 * **WebAssembly (`wasm32` SIMD128) Edge & Browser Track**: A compact `wasm32` `ImpulseVM` runtime using 128-bit WebAssembly SIMD instructions can execute `.impb` programs directly over range-fetched or OPFS-mounted `.imps` snapshots inside Cloudflare Workers or browser tabs.
 
-Any new runtime implementation achieves full ecosystem compatibility by passing the normative **682-vector `ImpulseVM` v0.11 compliance suite** (`impulse-graph-spec/test-vectors/vm-impas/`, 78/78 opcodes & 452/452 subops across `P0..P3`) and matching the OCaml oracle's Dual `ICTX` v2 register, flag, and status hashes bit-for-bit.
+Any new runtime implementation achieves full ecosystem compatibility by passing the normative **`ImpulseVM` v0.11 compliance suite** (`impulse-graph-spec/test-vectors/vm-impas/`, 80/80 active opcodes + `0xFF` & 493/493 active subops / 494 total across `P0..P3`) and matching the OCaml oracle's Dual `ICTX` v2 register, flag, and status hashes bit-for-bit.
 
 ---
 

@@ -30,7 +30,7 @@ flowchart LR
 * **Single-File `.imps` Snapshots**: Compile node domains, CSR/CSC adjacency matrices, and Structure-of-Arrays (SoA) columns once into a single immutable binary file and `mmap` it directly from disk (`0.038 ms` in C++20, `9.75 ms` in Java 25 with Leyden AOT on a 6.04 GB, 1.47B-edge graph)—no server process, no deserialization, and no heap loading.
 * **Set-Reduced Frontiers & Pre-Calculated Buffers**: Intermediate traversals collapse converging paths into per-domain adaptive 3-tier frontiers or monoidic state vectors at every hop. Because domain cardinalities ($0 \dots N_d - 1$) are fixed per snapshot, exact worst-case scratch and result bounds are known at plan time (`impulse_vm_plan_memory` / `impulse_stmt_buffer_size`), avoiding path explosion and hot-loop heap allocations.
 * **One VM, Multiple Query Frontends**: Schema-generated AOT fluent builders, domain-bound traversals (`snap.domain(...)`), read-only parameterized **openCypher**, Datalog (**ImpLog**), GraphBLAS (**ImpK**), and **Google CEL** predicates all lower through `ImpScheme` v0.11 SSA IR into 64-bit nibble-encoded `impOps` bytecode.
-* **`v0.11.0` Capabilities**: Compact 78-opcode / 452-subop ISA with a 256-byte hot frame (`R0..R15`, `F0..F15`, `V0..V15`), caller-owned 2-buffer zero-allocation lifecycle, lexical morsel-driven traversal (`0x35`–`0x38`), `.imps` v0.11 (`0x000B`) 128B-aligned COO arrays, 8/16/32/64-lane bit-sliced frontiers & lane-state slabs (`0x60`–`0x6F`), and embedded Vamana ANN vector search (`0x08`, `0x69`–`0x6A`).
+* **`v0.11.0` Capabilities**: Compact 80-opcode / 493-active-subop (`494` total) ISA with a 256-byte hot frame (`R0..R15`, `F0..F15`, `V0..V15`), caller-owned 2-buffer zero-allocation lifecycle, lexical morsel-driven traversal (`0x35`–`0x38`), `.imps` v0.11 (`0x000B`) 128B-aligned COO arrays, 8/16/32/64-lane bit-sliced frontiers & lane-state slabs (`0x60`–`0x6F`), and embedded Vamana ANN vector search (`0x08`, `0x69`–`0x6A`).
 
 For the architectural rationale, JFR/C++ empirical analysis, and foundational CS literature, see **[Why Impulse Graph?](concepts/why-impulse.md)**, **[Benchmarks](benchmarks.md)**, and **[Research Literature & Design Lineage](academic/literature-and-influences.md)**.
 
@@ -43,13 +43,13 @@ Impulse Graph separates the **normative data and bytecode contract** from the **
 1. **Open Data & Bytecode Contract (`impulse-graph-spec`)**:
     * **`.imps` Binary Snapshot Format (`v0.11.0`, `0x000B`)**: 128-byte-aligned sections containing per-domain key indices, CSR/CSC/COO topologies, SoA columns, and Vamana ANN indices (backward-compatible reader for `v0.9`/`v0.10`).
     * **`.imps.schema.yaml` / `manifest.json`**: Declarative schema contract defining independent node domains ($0 \dots N_d - 1$), integer widths (`uint16`/`uint32`/`uint64`), directed relations, and attribute types.
-    * **`impOps` v0.11 3-Bank Register ISA (`R0..R15`, `F0..F15`, `V0..V15`)**: Fixed-width 64-bit nibble-encoded bytecode (78 active opcodes + `0xFF`, 452 subops) verified by compliance test vectors (`tc01`–`tc38`, `682` `.impas` vectors in `vm-impas/`).
+    * **`impOps` v0.11 3-Bank Register ISA (`R0..R15`, `F0..F15`, `V0..V15`)**: Fixed-width 64-bit nibble-encoded bytecode (80 active opcodes + `0xFF`, 493 active subops / 494 total) verified by compliance test vectors (`tc01`–`tc38`, `vm-impas/`).
 2. **Independent Execution Runtimes**:
 
 | Runtime | Implementation & Memory Access | Language Ecosystem | Distribution (`0.10.1` live / `0.11.0` ISA) |
 | :--- | :--- | :--- | :--- |
 | **Pure JVM Engine** (`impulse-graph-java`) | 100% Java 21 LTS / 25 (`MemorySegment`, `Arena`, Vector API, `MethodHandle` JIT); zero JNI, zero third-party runtime dependencies | Java, Kotlin, Scala 3, Clojure | Maven Central (`org.impulsegraph`) |
-| **Native C++20 / C-ABI Engine** (`impulse-graph-core`) | C++20 (`libimpulse_graph`, `impulse_graph.h`, `impulse_vm_v11.h`) with OS `mmap`, Google Highway SIMD, and OpenMP; zero third-party runtime dependencies | C, C++20, Rust, Python (NumPy/PyTorch), Go, .NET (P/Invoke), Node.js | PyPI (`impulse-graph`), crates.io (`impulse-graph`), GitHub Releases |
+| **Native C++20 / C-ABI Engine** (`impulse-graph-core`) | C++20 (`libimpulse_graph`, `impulse_graph.h`, `impulse_vm.h`) with OS `mmap`, Google Highway SIMD, and OpenMP; zero third-party runtime dependencies | C, C++20, Rust, Python (NumPy/PyTorch), Go, .NET (P/Invoke), Node.js | PyPI (`impulse-graph`), crates.io (`impulse-graph`), GitHub Releases |
 | **Formal Reference Oracle** (`impulse-ocaml`) | Pure functional OCaml implementation of `ImpulseVM` v0.11 and Dual `ICTX` v2 state hashing | Differential fuzzing & four-way parity verification | Source (`impulse-ocaml`) |
 
 !!! note "Extensible Runtime Target Architecture"
@@ -88,7 +88,7 @@ Impulse Graph separates the **normative data and bytecode contract** from the **
     ```java
     try (GraphContext ctx = GraphContext.open(Path.of("social.imps"))) {
         QueryResult res = ctx.impCypher(
-            "MATCH (u:User)-[:FOLLOWS*]->(f:User) WHERE u.id = 0 RETURN f",
+            "MATCH (u:User)-[:FOLLOWS*]->(f:User) WHERE u.id = $seed RETURN f",
             QueryParams.builder().bindNode("seed", 42L).build()
         );
         try (RowReader rows = res.rows()) {

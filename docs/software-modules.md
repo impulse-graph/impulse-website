@@ -2,9 +2,9 @@
 
 Impulse Graph decouples its **normative binary format and bytecode specification** (`impulse-graph-spec`) from **independent execution runtimes** that evaluate the same `.imps` snapshot files and `impOps` v0.11 ISA:
 
-1. **Normative Specification & Test Vectors (`impulse-graph-spec`)**: Layer 0 C-ABI `.imps` v0.11 (`0x000B`) binary layout, `.imps.schema.yaml` contract rules, `isa_v0_11.yaml` opcode catalog (78 active opcodes + `0xFF`, 452 subops), and `.impas` compliance vectors (`tc01`–`tc38`, `682` vectors in `vm-impas/`). Zero downstream dependencies.
+1. **Normative Specification & Test Vectors (`impulse-graph-spec`)**: Layer 0 C-ABI `.imps` v0.11 (`0x000B`) binary layout, `.imps.schema.yaml` contract rules, `isa_v0_11.yaml` opcode catalog (80 active opcodes + `0xFF`, 493 active subops / 494 total), and `.impas` compliance vectors (`tc01`–`tc38`, `vm-impas/`). Zero downstream dependencies.
 2. **Pure JVM Runtime (`impulse-graph-java`)**: Java 21 LTS / 25 FFM (`MemorySegment`, `Arena`), Vector API (`jdk.incubator.vector`), and `MethodHandle` JIT combinators—plus Kotlin, Scala 3, and Clojure DSLs. Zero JNI and zero third-party runtime dependencies in the core engine.
-3. **Native C++20 / C-ABI Runtime (`impulse-graph-core`)**: C++20 kernel (`libimpulse_graph`, `impulse_graph.h`, `impulse_vm_v11.h`) with Highway SIMD and OpenMP. Powers C/C++, Rust (`impulse-rust`), Python, Go, .NET (P/Invoke), and Node.js SDKs.
+3. **Native C++20 / C-ABI Runtime (`impulse-graph-core`)**: C++20 kernel (`libimpulse_graph`, `impulse_graph.h`, `impulse_vm.h`) with Highway SIMD and OpenMP. Powers C/C++, Rust (`impulse-rust`), Python, Go, .NET (P/Invoke), and Node.js SDKs.
 4. **Formal Reference Oracle (`impulse-ocaml`)**: Pure functional OCaml implementation of `ImpulseVM` v0.11 and Dual `ICTX` v2 deterministic state hashing.
 
 All runtimes execute the same `ImpulseVM` v0.11 3-bank register ISA (`R0..R15`, `F0..F15`, `V0..V15`, 256B hot frame) and are verified for bitwise parity in [Polyglot Validation & Testing](contributing/polyglot-validation.md). Because `.imps` and `impOps` contain no engine-specific object headers, future standalone runtimes (such as pure managed `.NET` or `WebAssembly`) can implement the specification directly.

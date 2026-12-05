@@ -11,7 +11,7 @@ Follow these seven architectural invariants whenever generating code, queries, s
 
 ## 1. What Impulse Graph Is (and Isn't)
 
-* **Immutable Binary Snapshot Engine (`.imps` v0.11, `0x000B`)**: Impulse Graph pairs a 4KB-page-aligned, 128-byte-section-aligned read-only binary file format (`.imps` with CSR/CSC/COO arrays) mapped via `mmap` with a 3-bank register bytecode Virtual Machine (`ImpulseVM` v0.11: 256B hot frame, `R0..R15`/`F0..F15`/`V0..V15`, 78 active opcodes + `0xFF`, 452 subops). It is the **Apache Arrow / Parquet equivalent for Graph Analytics**—not a mutable OLTP row-store graph database.
+* **Immutable Binary Snapshot Engine (`.imps` v0.11, `0x000B`)**: Impulse Graph pairs a 4KB-page-aligned, 128-byte-section-aligned read-only binary file format (`.imps` with CSR/CSC/COO arrays) mapped via `mmap` with a 3-bank register bytecode Virtual Machine (`ImpulseVM` v0.11: 256B hot frame, `R0..R15`/`F0..F15`/`V0..V15`, 80 active opcodes + `0xFF`, 493 active subops / 494 total). It is the **Apache Arrow / Parquet equivalent for Graph Analytics**—not a mutable OLTP row-store graph database.
 * **NEVER Generate In-Place Graph Mutations**: Do **not** generate Neo4j/SQL mutation statements (`CREATE`, `MERGE`, `INSERT`, `SET`, `DELETE`, `DETACH DELETE`) or invent `graph.addNode()` / `graph.addEdge()` runtime mutation calls on a loaded `ImpulseGraphSnapshot` / `Snapshot`.
 * **Rebuild + Atomic Blue/Green Swap**: Data updates compile a fresh `.imps` file out-of-band (`impulse-graph build` or Java `SnapshotBuilder`) and rotate it into live reader processes with zero lock contention via `SnapshotLifecycleManager` (`v0.11`) or `SnapshotSwapManager` (`impulse-storage`).
 
@@ -80,7 +80,7 @@ List<String> flagged = snap.domain("User")
     * Access CSR and SoA tensors zero-copy via `snap.get_row_offsets_array(rel_idx)`, `snap.get_col_indices_array(rel_idx)`, `snap.get_attribute_array(rel_idx, attr_idx, dtype=np.float32, shape=...)`, and `snap.sample_neighbors(...)`.
     * In `multiprocessing` or PyTorch `DataLoader(num_workers > 0)`, pass only the `.imps` **file path string** to workers and instantiate `Snapshot(path)` lazily inside each worker so all processes share one read-only OS page-cache mapping (`0 bytes` CoW duplication).
 * **Native C / C++20 / Rust (`impulse-cpp` & `impulse-rust`)**:
-    * Use the v0.11 2-buffer caller-owned lifecycle (`impulse_vm_plan_memory` $\to$ `impulse_workspace_init` $\to$ `impulse_vm_execute_v11` in `impulse_vm_v11.h`) or prepared statements (`impulse_stmt_prepare` $\to$ `impulse_stmt_buffer_size` $\to$ `impulse_stmt_execute` $\to$ `impulse_stmt_finalize`) for zero-`malloc` execution, C++20 `impulse::vm::SnapshotView` (`impulse_vm_fluent.hpp`), or Rust `impulse_graph::reader::SnapshotReader`.
+    * Use the v0.11 2-buffer caller-owned lifecycle (`impulse_vm_plan_memory` $\to$ `impulse_workspace_init` $\to$ `impulse_vm_execute` in `impulse_vm.h`), ImpScheme compiler (`impulse_compile_impscm` / `impulse_compile_impscm_flags`), prepared statements (`impulse_stmt_prepare` $\to$ `impulse_stmt_buffer_size` $\to$ `impulse_stmt_execute` $\to$ `impulse_stmt_finalize`) for zero-`malloc` execution, or Rust `impulse_graph::reader::SnapshotReader`.
 
 ---
 

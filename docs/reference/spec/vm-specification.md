@@ -3,7 +3,7 @@
 * **Specification Version**: `0.11.0` (`impOps` v0.11, `.impb` container `0x000B`)
 * **Document Status**: Normative Reference Specification (generated from `isa_v0_11.yaml` in `impulse-graph-spec`)
 * **Target Architecture**: Little-Endian 64-bit Nibble-Encoded Register Virtual Machine (`3 × 16` Typed Register Banks, 256-Byte Hot Frame, Caller-Owned 2-Buffer Zero-Allocation Workspace)
-* **Opcode Coverage**: **78 active opcodes** (`0x00`–`0x6F`) + `0xFF OP_EXTENSION_PAYLOAD`, **452 subops** (`682/682` `.impas` compliance vectors across Pillars 1–5 and geometry profiles `P0..P3`)
+* **Opcode Coverage**: **80 active opcodes** (`0x00`–`0x6F`) + `0xFF OP_EXTENSION_PAYLOAD`, **493 active subops** (**494 total**) across Pillars 1–5 and geometry profiles `P0..P3`
 
 This document defines the normative specification for **`ImpulseVM` v0.11.0**, the **`impOps`** bytecode instruction set, the **`.impb` (`0x000B`)** container, **`ImpAsm` (`.impas`)** text assembly, and the **Dual `ICTX` v2** deterministic state digest.
 
@@ -46,7 +46,7 @@ static inline uint16_t imp_imm16_hi(uint64_t w) { return (uint16_t)((w >> 48) & 
 | **Bytes `6..7`** | `w[63:48]` | — | — | `imm16_hi` (`attr_id`, `morsel_end_off`, or high half of `imm32`). |
 
 !!! important "Must-Be-Zero (MBZ) Unused Field Rule"
-    Any register nibble (`dst`, `s1`, `s2`, `s3`) or immediate half (`imm16_lo`, `imm16_hi`, `imm32`) not consumed by an opcode + `(flags, subop)` combination **MUST be encoded as `0`**. The static load-time verifier (`impulse_vm_validate_v11`) rejects non-zero unused fields with `IMPULSE_VM_V11_ERR_INVALID_OPERAND` (`6`).
+    Any register nibble (`dst`, `s1`, `s2`, `s3`) or immediate half (`imm16_lo`, `imm16_hi`, `imm32`) not consumed by an opcode + `(flags, subop)` combination **MUST be encoded as `0`**. The static load-time verifier (`impulse_vm_validate`) rejects non-zero unused fields with `IMPULSE_VM_ERR_INVALID_OPERAND` (`6`).
 
 ### 1.2 The Four Universal Modifier Flags (`flags:4`)
 
@@ -95,10 +95,10 @@ Inside `OP_WALK_MORSEL` (`0x35`) or `OP_FILTER_MORSEL` (`0x36`) .. `OP_MORSEL_EN
 
 ## 3. 256-Byte Hot Frame & 2-Buffer Caller-Owned Workspace
 
-### 3.1 Hot Execution State Frame (`impulse_vm_state_v11_t` — Exact 256 Bytes, 4 Cache Lines)
+### 3.1 Hot Execution State Frame (`impulse_vm_state_t` — Exact 256 Bytes, 4 Cache Lines)
 
 ```c
-typedef struct IMPULSE_V11_ALIGN(64) impulse_vm_state_v11 {
+typedef struct IMPULSE_VM_ALIGN(64) impulse_vm_state {
     /* Cache Line 0 (Bytes 0..63): Control, Flags, Type Word & R0..R3 */
     uint32_t pc;                        /* [0..3]   Current instruction word index */
     uint16_t vm_flags;                  /* [4..5]   Bit 0: ZF, Bit 1: ST, Bit 2: NF */
@@ -107,7 +107,7 @@ typedef struct IMPULSE_V11_ALIGN(64) impulse_vm_state_v11 {
     uint16_t call_depth;                /* [16..17] Active call stack depth (0..16) */
     uint16_t max_dop;                   /* [18..19] Active worker parallelism */
     uint32_t win_bases_packed;          /* [20..23] r_base:8 | f_base:8 | v_base:8 | spill_base:8 */
-    impulse_vm_workspace_v11_t* ws;     /* [24..31] Pointer to caller-owned workspace header */
+    impulse_vm_workspace_t* ws;         /* [24..31] Pointer to caller-owned workspace header */
     uint64_t r_regs[4];                 /* [32..63] R0..R3 */
 
     /* Cache Line 1 (Bytes 64..127): Scalar Bank R4..R11 */
@@ -120,14 +120,14 @@ typedef struct IMPULSE_V11_ALIGN(64) impulse_vm_state_v11 {
     /* Cache Line 3 (Bytes 192..255): Frontier F8..F15 + Vector Handle Table V0..V15 */
     uint32_t f_handles_8_15[8];         /* [192..223] */
     uint16_t v_handles[16];             /* [224..255] */
-} impulse_vm_state_v11_t;
+} impulse_vm_state_t;
 ```
 
 ### 3.2 Deterministic 2-Buffer Caller-Owned Lifecycle
 
 1. **Plan (`impulse_vm_plan_memory`)**: Computes exact `min_scratch_bytes`, `guaranteed_scratch_bytes` (worst-case peak via $O(\lvert P \rvert)$ CFG liveness), and `max_result_bytes` against the bound `.imps` snapshot.
 2. **Initialize Workspace (`impulse_workspace_init`)**: Placement-initializes a 128B-aligned caller-owned `scratch_buf` once per worker thread. Between queries, `frontier_epoch++` resets the workspace in $O(1)$ (`0` bytes zeroed).
-3. **Execute (`impulse_vm_execute_v11`)**: Executes with zero `malloc`/`free` and zero syscalls, writing terminal `OP_COLLECT` outputs strictly into the caller's 64B-aligned `result_buf`.
+3. **Execute (`impulse_vm_execute`)**: Executes with zero `malloc`/`free` and zero syscalls, writing terminal `OP_COLLECT` outputs strictly into the caller's 64B-aligned `result_buf`.
 
 ### 3.3 Adaptive 3-Tier Frontier Representation (`VmFrontier`)
 
@@ -141,16 +141,16 @@ typedef struct IMPULSE_V11_ALIGN(64) impulse_vm_state_v11 {
 
 ---
 
-## 4. Normative `impOps` v0.11 Master Opcode Catalog (78 Active + `0xFF`, 452 Subops)
+## 4. Normative `impOps` v0.11 Master Opcode Catalog (80 Active + `0xFF`, 493 Active Subops / 494 Total)
 
-### Pillar 1 — System, Constants, Scalar ALU & Windowed Control (`0x00`–`0x14`, 21 opcodes)
+### Pillar 1 — System, Constants, Scalar ALU & Windowed Control (`0x00`–`0x15`, 22 opcodes)
 
 | Hex | Mnemonic | Subops | Summary |
 | :--- | :--- | :---: | :--- |
-| `0x00` | `OP_HALT` | 1 | Cleanly terminate execution (`IMPULSE_VM_V11_OK`). |
+| `0x00` | `OP_HALT` | 1 | Cleanly terminate execution (`IMPULSE_VM_OK`). |
 | `0x01` | `OP_NOP` | 1 | No-op. |
-| `0x02` | `OP_TRAP` | 1 | Unconditional trap (`IMPULSE_VM_V11_ERR_TRAP`). |
-| `0x03` | `OP_THROW` | 2 | User-defined error throw (`IMPULSE_VM_V11_ERR_USER_THROW`). |
+| `0x02` | `OP_TRAP` | 1 | Unconditional trap (`IMPULSE_VM_ERR_TRAP`). |
+| `0x03` | `OP_THROW` | 2 | User-defined error throw (`IMPULSE_VM_ERR_USER_THROW`). |
 | `0x04` | `OP_ASSERT` | 8 | Runtime assertion on flags, scalar truthiness, or frontier emptiness (`ERR_ASSERTION_FAILED`). |
 | `0x05` | `OP_LOAD_CONST` | 8 | Load immediate scalar (`i32`/`u32`/`f32`/`bool`/`null`, or 128-bit `.ext` `i64`/`u64`/`f64`). |
 | `0x06` | `OP_LOAD_CONST_POOL` | 3 | Load scalar/string/vector literal from `.impb` Constant Pool. |
@@ -168,6 +168,7 @@ typedef struct IMPULSE_V11_ALIGN(64) impulse_vm_state_v11 {
 | `0x12` | `OP_CALL` | 2 | Sliding-window subroutine call (`max_call_depth <= 16`). |
 | `0x13` | `OP_RET` | 1 | Return from subroutine with deterministic RAII release of callee-local handles. |
 | `0x14` | `OP_SET_MAX_DOP` | 2 | Configure active worker parallelism (`max_dop`) for intra-instruction parallel kernels. |
+| `0x15` | `OP_SCALAR_DECIMAL_ALU` | 16 | Exact `DECIMAL64` (`int64` fixed-scale) checked arithmetic, 128-bit `mul_div_round`, rescaling, bounds, and `f64` conversions (see [DECIMAL64 Specification](decimal64.md)). |
 
 ### Pillar 2 — Polymorphic Frontier & Set Algebra (`0x20`–`0x27`, 8 opcodes)
 
@@ -189,16 +190,16 @@ typedef struct IMPULSE_V11_ALIGN(64) impulse_vm_state_v11 {
 | `0x30` | `OP_WALK` | 10 | Layout-agnostic 1-hop & fixpoint graph walk (`csr`, `csc`, `coo_fwd`, `coo_rev`, `auto`, fixpoint variants; `.accum`, `.mask` exclude). |
 | `0x31` | `OP_WALK_FILTERED` | 16 | Fused walk with inline edge/target attribute predicate pushdown. |
 | `0x33` | `OP_DEGREE` | 6 | Out-degree / in-degree / total degree over a frontier or node vector. |
-| `0x34` | `OP_SPMV` | 9 | Semiring sparse matrix-vector multiply (`plus_times`, `min_plus`, `max_times`, `max_min`, etc.; `.accum`, `.mask`). |
+| `0x34` | `OP_SPMV` | 16 | Semiring sparse matrix-vector multiply (`plus_times`, `min_plus`, `max_plus`, `max_times`, `min_max`, `first_src`, `argmin_plus`; subops `9..15` add fused `min_plus`/`max_plus` fixpoint & DAG passes; `.accum`, `.mask`). |
 | `0x35` | `OP_WALK_MORSEL` | 4 | Begin lexical morsel-driven edge-expansion loop (`csr`, `csc`, `coo_fwd`, `coo_rev`) populating `MF0`, `M0..M3`. |
 | `0x36` | `OP_FILTER_MORSEL` | 1 | Begin lexical morsel-driven node-frontier loop populating `MF0`, `M0`. |
-| `0x37` | `OP_MORSEL_COMMIT` | 9 | Commit surviving morsel lanes (`MF`/`M`) into outer `F0..F7` or monoid-reduced `V0..V7` (`yield_frontier`, `scatter_sum/min/max`, `count_add`). |
+| `0x37` | `OP_MORSEL_COMMIT` | 10 | Commit surviving morsel lanes (`MF`/`M`) into outer `F0..F7` or monoid-reduced `V0..V7` (`yield_frontier`, `scatter_sum/min/max`, `scatter_add_chk`, `count_add`). |
 | `0x38` | `OP_MORSEL_END` | 1 | Close lexical morsel block and advance to next morsel slice. |
 | `0x39` | `OP_SAMPLE_NEIGHBORS` | 4 | Deterministic SplitMix64 + Floyd $O(k)$ uniform neighborhood sampling for GNNs. |
 | `0x3A` | `OP_HAS_TOPOLOGY` | 10 | Non-trapping runtime check for CSR, CSC, COO, key catalog, and secondary index presence. |
 | `0x3B` | `OP_GRAPH_KERNEL` | 5 | Native whole-graph kernels (`cc_afforest`, `kcore`, `tri_count`, etc.). |
 
-### Pillar 4 — Columnar Vectors, 5-Way Math, 3VL, Strings, Index & Collect (`0x40`–`0x57`, 24 opcodes)
+### Pillar 4 — Columnar Vectors, 5-Way Math, 3VL, Strings, DECIMAL64, Index & Collect (`0x40`–`0x58`, 25 opcodes)
 
 | Hex | Mnemonic | Subops | Summary |
 | :--- | :--- | :---: | :--- |
@@ -220,12 +221,13 @@ typedef struct IMPULSE_V11_ALIGN(64) impulse_vm_state_v11 {
 | `0x4F` | `OP_COALESCE` | 1 | Replace `NULL` lanes with fallback vector or scalar value. |
 | `0x50` | `OP_VEC_INIT` | 14 | Allocate/fill typed vector in `scratch_ws` (`fill`, `iota`, `zeros`, `ones`, etc.). |
 | `0x51` | `OP_VEC_POINT` | 4 | Point element read/write (`vec_get`, `vec_set`, `vec_len`). |
-| `0x52` | `OP_VEC_REDUCE` | 11 | Deterministic pairwise tree-sum / `min` / `max` / `argmin` / `argmax` / `count` / `prod` / `mean`. |
+| `0x52` | `OP_VEC_REDUCE` | 12 | Deterministic pairwise tree-sum / `min` / `max` / `argmin` / `argmax` / `count` / `mean` / `l1_norm` / `l2_norm_sq` / `any_true` / `all_true` / subop `11` `sum_i64_chk` (128-bit checked `DECIMAL64` sum). |
 | `0x53` | `OP_TOP_K` | 4 | Deterministic lowest-ID-tie-broken Top-$K$ / Bottom-$K$ selection. |
 | `0x54` | `OP_INDEX_SCAN` | 7 | Section 2.6 secondary index lookup (Permutation, ZoneMap, InvertedBitSet, MPHF, Trigram, Temporal). |
 | `0x55` | `OP_MAP_KEYS_TO_DENSE` | 5 | Resolve external business keys (`String`/`UUID`/`INT64`) to domain dense IDs. |
 | `0x56` | `OP_MAP_DENSE_TO_KEYS` | 3 | Resolve domain dense IDs back to external keys. |
 | `0x57` | `OP_COLLECT` | 5 | Materialize terminal query outputs (`frontier_ids`, `frontier_bitset`, `vec`, `scalar`, `table_col`) into caller `result_buf`. |
+| `0x58` | `OP_VEC_DECIMAL_ALU` | 16 | Vectorized exact `DECIMAL64` checked arithmetic, 128-bit `mul_div_r`/`mul_div_v`, rescaling, bounds, and `f64` conversions (`.mask`, `.scalar`, morsel-body safe; see [DECIMAL64 Specification](decimal64.md)). |
 
 ### Pillar 5 — Multi-Lane Bit-Sliced, Lane-State Slabs & Vector AI (`0x60`–`0x6F`, 14 opcodes)
 
@@ -263,16 +265,16 @@ typedef struct IMPULSE_V11_ALIGN(64) impulse_vm_state_v11 {
 ; {EXPECT: R0 = 42}
 
 .code
-  OP_LOAD_CONST.i64.ext R0, 42
-  OP_MOV.r              R1, R0
-  OP_HALT
+  LOAD_CONST.i64.ext R0, 42
+  MOV.r              R1, R0
+  HALT
 ```
 
 ### Dual `ICTX` v2 Canonical State Digest
 
 Every compliant runtime (`impulse-cpp` `-O3`/`-O0`, `impulse-graph-java`, `impulse-ocaml`) computes `impulse_vm_ictx_v2_t` after execution:
 
-* **`logical_hash` (SHA-256)**: Hashes exit status, `pc`, `vm_flags`, `r_valid_mask`, `r_type_word`, canonicalized scalar registers `R0..R15`, sorted logical node sets of active frontiers `F0..F15` (independent of Tier-0/1/2 layout), canonical vector values `V0..V15`, and terminal `OP_COLLECT` outputs. Must be **100% bit-identical** across all 4 engines and geometry profiles `P0..P3`.
-* **`physical_hash` (SHA-256)**: Includes exact register window pointers, fuel (`gas_remaining`), and physical tier metadata to detect subtle cross-engine state drift under identical geometry profiles.
+* **`logical_hash` (`XXH3-64`, 64-bit)**: Hashes exit status, `pc`, `vm_flags`, `r_valid_mask`, `r_type_word`, canonicalized scalar registers `R0..R15`, sorted logical node sets of active frontiers `F0..F15` (independent of Tier-0/1/2 layout), canonical vector values `V0..V15`, and terminal `OP_COLLECT` outputs. Must be **100% bit-identical** across all 4 engines and geometry profiles `P0..P3`.
+* **`physical_hash` (`XXH3-64`, 64-bit)**: Includes exact register window pointers, fuel (`gas_remaining`), and physical tier metadata to detect subtle cross-engine state drift under identical geometry profiles.
 
 For the four-way verification harness and differential fuzzing suite, see **[Polyglot Validation & Testing](../../contributing/polyglot-validation.md)**.
