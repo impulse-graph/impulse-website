@@ -296,6 +296,14 @@ def generate(
             seen_rel_paths.add(skill_rel)
             ordered_files.insert(0, (skill_rel, f"{site_url}/ai/SKILL.md"))
 
+    # Copy docs/research/convert-my-graph.md verbatim for raw AI agent fetch/download
+    convert_rel = "research/convert-my-graph.md"
+    convert_src = docs_dir / convert_rel
+    convert_dst = site_dir / "research" / "convert-my-graph.md"
+    if convert_src.is_file():
+        convert_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(convert_src, convert_dst)
+
     # Build llms-full.txt concatenating SKILL.md + all navigated docs in reading order
     separator = "=" * 80
     full_chunks: list[str] = [

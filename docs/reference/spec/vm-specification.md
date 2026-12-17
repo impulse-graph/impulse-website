@@ -3,7 +3,7 @@
 * **Specification Version**: `0.11.0` (`impOps` v0.11, `.impb` container `0x000B`)
 * **Document Status**: Normative Reference Specification (generated from `isa_v0_11.yaml` in `impulse-graph-spec`)
 * **Target Architecture**: Little-Endian 64-bit Nibble-Encoded Register Virtual Machine (`3 × 16` Typed Register Banks, 256-Byte Hot Frame, Caller-Owned 2-Buffer Zero-Allocation Workspace)
-* **Opcode Coverage**: **80 active opcodes** (`0x00`–`0x6F`) + `0xFF OP_EXTENSION_PAYLOAD`, **493 active subops** (**494 total**) across Pillars 1–5 and geometry profiles `P0..P3`
+* **Opcode Coverage**: **80 active opcodes** (`0x00`–`0x6F`) + `0xFF OP_EXTENSION_PAYLOAD`, **504 active subops** (**505 total**) across Pillars 1–5 and geometry profiles `P0..P4`
 
 This document defines the normative specification for **`ImpulseVM` v0.11.0**, the **`impOps`** bytecode instruction set, the **`.impb` (`0x000B`)** container, **`ImpAsm` (`.impas`)** text assembly, and the **Dual `ICTX` v2** deterministic state digest.
 
@@ -167,7 +167,7 @@ typedef struct IMPULSE_VM_ALIGN(64) impulse_vm_state {
 | `0x11` | `OP_LOOP_DECR` | 1 | Decrement loop counter `R[dst]` and jump if non-zero. |
 | `0x12` | `OP_CALL` | 2 | Sliding-window subroutine call (`max_call_depth <= 16`). |
 | `0x13` | `OP_RET` | 1 | Return from subroutine with deterministic RAII release of callee-local handles. |
-| `0x14` | `OP_SET_MAX_DOP` | 2 | Configure active worker parallelism (`max_dop`) for intra-instruction parallel kernels. |
+| `0x14` | `OP_SET_MAX_DOP` | 2 | Configure active worker parallelism (`max_dop ∈ [1, 64]`) for deterministic intra-instruction parallel kernels (`OP_GRAPH_KERNEL` Afforest, DODG triangles, DOBFS pull, PageRank pull; `OP_WALK` DOBFS pull). |
 | `0x15` | `OP_SCALAR_DECIMAL_ALU` | 16 | Exact `DECIMAL64` (`int64` fixed-scale) checked arithmetic, 128-bit `mul_div_round`, rescaling, bounds, and `f64` conversions (see [DECIMAL64 Specification](decimal64.md)). |
 
 ### Pillar 2 — Polymorphic Frontier & Set Algebra (`0x20`–`0x27`, 8 opcodes)
@@ -190,14 +190,14 @@ typedef struct IMPULSE_VM_ALIGN(64) impulse_vm_state {
 | `0x30` | `OP_WALK` | 10 | Layout-agnostic 1-hop & fixpoint graph walk (`csr`, `csc`, `coo_fwd`, `coo_rev`, `auto`, fixpoint variants; `.accum`, `.mask` exclude). |
 | `0x31` | `OP_WALK_FILTERED` | 16 | Fused walk with inline edge/target attribute predicate pushdown. |
 | `0x33` | `OP_DEGREE` | 6 | Out-degree / in-degree / total degree over a frontier or node vector. |
-| `0x34` | `OP_SPMV` | 16 | Semiring sparse matrix-vector multiply (`plus_times`, `min_plus`, `max_plus`, `max_times`, `min_max`, `first_src`, `argmin_plus`; subops `9..15` add fused `min_plus`/`max_plus` fixpoint & DAG passes; `.accum`, `.mask`). |
+| `0x34` | `OP_SPMV` | 16 | Semiring sparse matrix-vector multiply (`plus_times`, `min_plus`, `max_plus`, `max_times`, `min_max`, `first_src`, `argmin_plus`; subops `9..15` add fused `min_plus`/`max_plus` fixpoint & DAG passes; `.accum`, `.mask`; `:weight-vec` virtual `attr_id ∈ [0xFFE0, 0xFFEF]` for `V0..V15`). |
 | `0x35` | `OP_WALK_MORSEL` | 4 | Begin lexical morsel-driven edge-expansion loop (`csr`, `csc`, `coo_fwd`, `coo_rev`) populating `MF0`, `M0..M3`. |
 | `0x36` | `OP_FILTER_MORSEL` | 1 | Begin lexical morsel-driven node-frontier loop populating `MF0`, `M0`. |
 | `0x37` | `OP_MORSEL_COMMIT` | 10 | Commit surviving morsel lanes (`MF`/`M`) into outer `F0..F7` or monoid-reduced `V0..V7` (`yield_frontier`, `scatter_sum/min/max`, `scatter_add_chk`, `count_add`). |
 | `0x38` | `OP_MORSEL_END` | 1 | Close lexical morsel block and advance to next morsel slice. |
 | `0x39` | `OP_SAMPLE_NEIGHBORS` | 4 | Deterministic SplitMix64 + Floyd $O(k)$ uniform neighborhood sampling for GNNs. |
 | `0x3A` | `OP_HAS_TOPOLOGY` | 10 | Non-trapping runtime check for CSR, CSC, COO, key catalog, and secondary index presence. |
-| `0x3B` | `OP_GRAPH_KERNEL` | 5 | Native whole-graph kernels (`cc_afforest`, `kcore`, `tri_count`, etc.). |
+| `0x3B` | `OP_GRAPH_KERNEL` | 16 | Fixed-$O(V)$ whole-graph kernels (`cc_afforest`, `kcore_nums`, `kcore_frontier`, `tri_count_total`, `tri_count_vec`, `bfs_levels`, `bfs_parent`, `sssp_delta`, `pagerank_pull`, `scc_fb_color`, `topo_sort`, `lpa`, `msf_boruvka`, `ppr_acl`, `link_pred_cn`, `link_pred_jaccard`) with zero-copy direct-CSR fast path (`IMPULSE_SECTION_FEAT_SIMPLE_UNDIRECTED`) and `OP_SET_MAX_DOP` parallelism. |
 
 ### Pillar 4 — Columnar Vectors, 5-Way Math, 3VL, Strings, DECIMAL64, Index & Collect (`0x40`–`0x58`, 25 opcodes)
 

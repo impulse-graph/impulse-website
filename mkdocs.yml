@@ -50,6 +50,7 @@ extra_javascript:
 not_in_nav: |
   design-notes/*
   ai/SKILL.md
+  research/convert-my-graph.md
 
 validation:
   links:
@@ -70,6 +71,12 @@ nav:
 
   - Start Here:
     - Choose Your Entrypoint: getting-started/index.md
+    - Academic & Research:
+      - Research Overview: research/index.md
+      - Biomedical KGs & Genomics: research/biomed.md
+      - Power Grids & Infrastructure: research/powergrid.md
+      - Cyber & Software Graphs: research/cyber.md
+      - CS Systems, DB, PL & HPC: research/systems.md
     - Problem-First Guides:
       - From NetworkX, Pandas & Parquet: getting-started/from-networkx-and-parquet.md
       - Embedded Engine vs. Graph DBs: getting-started/embedded-vs-graph-db.md
