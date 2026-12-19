@@ -223,6 +223,17 @@ for (uint32_t i = 0; i < n_outputs; ++i) {
 }
 ```
 
+For caller-owned result buffers (`result_buf`), `impulse_vm_serialize_outputs_aligned` writes a directory header followed by 64-byte aligned output payloads, readable in-place via `impulse_vm_result_buf_get_output`.
+
+### 5.2 Vector Sidecars, Sub-Slabs & Composite Overlays (`impulse_sidecar.h`)
+
+`impulse_sidecar.h` augments immutable `.imps` snapshots with external typed arrays without mutating or copying base topology:
+
+- **Sub-Slab & Slice Views**: `impulse_sidecar_open_raw_range` maps a byte sub-range of a packed slab file; `impulse_sidecar_from_slice` wraps a caller-owned `impulse_slice_view_t` with zero copies.
+- **VM Vector Parameters**: Bind up to `kMaxParams` (`256`) vector parameters with `IMPULSE_VM_PARAM_FLAG_DOMAIN_BOUND`, `IMPULSE_VM_PARAM_FLAG_RELATION_BOUND` (`0x10`), and `IMPULSE_VM_PARAM_FLAG_STRICT_ALIGN_64` (`0x20`, rejecting misaligned pointers with `IMPULSE_VM_ERR_ALIGNMENT = -16`). `OP_SPMV` `:weight-vec` accepts any vector register (`V0..V15`) via virtual sentinel `attr_id ∈ [0xFFE0, 0xFFEF]`.
+- **Composite Snapshots (`impulse_composite_builder_t`)**: Overlay domain/relation attributes (P2) or mount virtual CSR/CSC relations (P3) onto a base `impulse_snapshot_t`. Base mmap backing and attached sidecars are atomically reference-counted so closing base or sidecar handles while a composite view is live is UAF-safe.
+- **Relation `section_features` Structural Bits**: `IMPULSE_SECTION_FEAT_CSR_SORTED` (`0x0800`), `NO_SELF_LOOPS` (`0x1000`), `SYMMETRIC` (`0x2000`), and `SIMPLE_UNDIRECTED` (`0x3800`) enable zero-copy direct-CSR execution in `OP_GRAPH_KERNEL`. `SnapshotWriter` auto-sets `CSR_SORTED` and `NO_SELF_LOOPS` when satisfied.
+
 ---
 
 ## 6. In-Kernel Compiler & Secondary Index Builder (`impulse_vm.h` & `impulse_index.h`)
