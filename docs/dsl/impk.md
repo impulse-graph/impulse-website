@@ -1,115 +1,119 @@
 # ImpK Specification (`.impk`)
 
-> **Architectural Role**: **Primary User Frontend DSL (GraphBLAS & Vector Math)**
+> **Architectural Role**: **Primary User Frontend DSL (GraphBLAS, Graph Kernels & Vector Math)**
 >
-> **ImpK** (`.impk`) is the high-level array and vector domain-specific language for the **Impulse Graph Engine**, designed for GraphBLAS matrix mathematics, PageRank, connected components, triangle counting, and SIMD vector operations. It compiles down to `ImpScheme` (`.impscm`) intermediate representation before being emitted as `ImpulseVM` bytecode (`impOps`).
+> **ImpK** (`.impk`) is the high-level array, vector, and graph-kernel domain-specific language for the **Impulse Graph Engine**. It lowers directly to [`ImpScheme` v0.11 SSA IR](impscm.md) and compiles to `ImpulseVM` bytecode (`impOps`) in both C++ (`impulse_compile_impk`) and Java (`ImpKCompiler`).
 
 ---
 
 ## 1. Syntax & Core Primitives
 
-ImpK treats graph relations as sparse adjacency matrices, node frontiers as dense vectors or bitsets, and traversals as algebraic matrix-vector multiplications. The syntax consists of declarative statement assignments evaluated in sequence.
+ImpK programs consist of optional parameter declarations (`param`), sequential SSA assignments, structured loops (`repeat` / `fixpoint`), and an optional explicit output directive (`collect`).
 
-### Statement Operations
+### Declarations, Loops & Output
 
-| ImpK Statement | Operation | Lowered `impOps` Bytecode |
+| ImpK Statement | Semantics | Lowered `ImpScheme` v0.11 |
 | :--- | :--- | :--- |
-| `y = A * x` | Semiring Matrix-Vector Product (SpMV) | `OP_MXV` (`0x41`) |
-| `z = x + y` | Element-wise Vector Addition | `OP_EWISE_ADD` (`0x43`) |
-| `z = x * y` | Element-wise Vector Multiplication | `OP_EWISE_MULT` (`0x44`) |
-| `p = pagerank(A, x, 0.85)` | PageRank ($k$ iterations, damping $\alpha$) | `OP_MXV` + vector scale & bias loop |
-| `cc = afforest(A)` | Afforest / FastSV Connected Components | `OP_CC_AFFOREST` (`0x40`) |
-| `d = degree(A)` | Out-Degree Vector Projection | `OP_DEGREE_STREAM` (`0x4A`) |
-| `top = topk(v, 10)` | Top-$K$ Value & Node Selection | `OP_TOPK` (`0x34`) |
+| `param $x : f64` | Typed parameter (`f64`, `i64`, `u64`, `bool`, `id("Dom")`, `frontier("Dom")`, `lane_frontier("Dom")`, `vec(f64, "Dom")`) | `(param $x ...)` |
+| `v0 = vec_fill("Dom", f64, 1.0)` | Dense constant vector initialization | `(vec-fill "Dom" f64 1.0)` |
+| `y = spmv(REL, x, dir=fwd, semiring=plus_times)` | Semiring SpMV (`dir`, `semiring`, `edge_attr`/`weight`, `mask`, `accum`, `dag`) | `(spmv :fwd :plus-times "REL" ...)` |
+| `r = repeat(N, v, init, body)` | Bounded fixed-iteration loop with arena compaction | `(repeat N (v init) body)` |
+| `r = fixpoint(v, init, body, max_iters=100, eps=1e-6)` | Convergence loop (`OP_STABLE_CHECK` L1 / frontier equality) | `(fixpoint (v init) :max-iters 100 :eps 1e-6 body)` |
+| `collect r :vec` | Explicit output materialization (`:vec`, `:frontier-bitset`, `:frontier-ids`, `:scalar`) | `(collect :vec "r" r)` |
+
+### Built-In Graph Kernels (`OP_GRAPH_KERNEL` `0x3B`, subops `0..15`)
+
+| ImpK Statement | Subop | Output Kind |
+| :--- | :--- | :--- |
+| `c = cc(REL)` / `afforest(REL)` | `0` (`:cc`) | Vector (`i64`) |
+| `k = kcore(REL)` | `1` (`:kcore`) | Vector (`i64`) |
+| `f = kcore_frontier(REL, k)` | `2` (`:kcore-frontier`) | Frontier |
+| `t = triangles(REL)` | `3` (`:triangles`) | Scalar (`i64`) |
+| `tv = triangles_vec(REL)` | `4` (`:triangles-vec`) | Vector (`i64`) |
+| `d = bfs_levels(REL, seed [, max_depth])` | `5` (`:bfs-levels`) | Vector (`i64`) |
+| `p = bfs_parent(REL, seed [, max_depth])` | `6` (`:bfs-parent`) | Vector (`i64`) |
+| `d = sssp_delta(REL, seed [, "weight"])` | `7` (`:sssp-delta`) | Vector (`f64`) |
+| `pr = pagerank_pull(REL, damping, iters)` | `8` (`:pagerank-pull`) | Vector (`f64`) |
+| `s = scc(REL)` | `9` (`:scc`) | Vector (`i64`) |
+| `o = topo_sort(REL)` | `10` (`:topo-sort`) | Vector (`i64`) |
+| `c = lpa(REL, iters)` | `11` (`:lpa`) | Vector (`i64`) |
+| `w = msf_boruvka(REL [, "weight"])` | `12` (`:msf-boruvka`) | Scalar (`f64`) |
+| `p = ppr_acl(REL, seed, alpha, eps_exp)` | `13` (`:ppr-acl`) | Vector (`f64`) |
+| `cn = common_neighbors(REL, src_id)` | `14` (`:link-pred-cn`) | Vector (`i64`) |
+| `j = jaccard(REL, src_id)` | `15` (`:link-pred-jaccard`) | Vector (`f64`) |
+
+Additional vector primitives include `degree(REL)`, `topk(v, K)`, `load("Dom", "attr")` (including `DECIMAL(P, S)`), `sum(v)` / `min(v)` / `max(v)`, and element-wise vector arithmetic.
 
 ---
 
-## 2. Multi-Lane Bit-Sliced SpMM & Vector Operations
+## 2. Cross-DSL Composition (`implog` & `impscm`)
 
-ImpK provides first-class operations for 64-lane bit-sliced contingency screening (`0xC0`..`0xC9`) and hybrid vector search (`0xCA`..`0xCB`):
+ImpK programs can splice declarative [`ImpLog`](implog.md) frontiers or raw [`ImpScheme`](impscm.md) S-expressions directly into a single compiled VM bytecode program:
 
+```impk
+// Derive a seed frontier via ImpLog, then run BFS levels over it
+s = implog(".seed(0)\nstart(X, Y) :- NEXT(X, Y).")
+d = bfs_levels(NEXT, s)
+collect d :vec
 ```
-// 1. Seed up to 64 independent query lanes
+
+---
+
+## 3. Multi-Lane Bit-Sliced SpMM & Vector Operations
+
+ImpK provides first-class operations for 64-lane bit-sliced contingency screening (`0x60`–`0x67`) and hybrid vector search (`0x69`–`0x6A`):
+
+```impk
 F0 = lane_seeds([0, 1])
-
-// 2. Configure counterfactual edge trips for contingency screening
 F1 = lane_edge_mask(A, [12, 45])
-
-// 3. Bit-sliced forward SpMM walk across relation A
 F2 = lane_spmm(A, F0, true)
-
-// 4. Reverse (CSC) bit-sliced SpMM walk
 F3 = lane_spmm_csc(A, F2, false)
+B  = lane_quorum(F3, 2)
 
-// 5. Evaluate quorum across surviving lanes (>= 2 lanes active)
-B = lane_quorum(F3, 2)
-
-// 6. Vector ANN search and exact dot-product reranking
-cands = ann_search([0.15, -0.42, 0.88], 10, 0, false)
+cands  = ann_search([0.15, -0.42, 0.88], 10, 0, false)
 scores = rerank_dot(cands, [0.15, -0.42, 0.88], 0, cosine)
 ```
 
 ---
 
-## 3. Code Example: PageRank in ImpK
+## 4. Custom Iterative Algorithm Example
 
-```
-// PageRank with damping factor 0.85 and uniform initial distribution
-x = uniform_vector(1.0)
-p = pagerank(FOLLOWS, x, 0.85)
-top10 = topk(p, 10)
-```
-
----
-
-## 4. Compiling ImpK via CLI
-
-Using the `impulse-graph` CLI toolchain:
-
-```bash
-# 1. Compile .impk source directly into canonical .impas assembly text
-impulse-graph compile algorithm.impk -o algorithm.impas
-
-# 2. Assemble text assembly into binary bytecode (.impb)
-impulse-graph assemble -i algorithm.impas -o algorithm.impb
-
-# 3. Execute compiled bytecode program against a snapshot
-impulse-graph run --snapshot production.imps --bytecode algorithm.impb
+```impk
+// Fixed-point SpMV propagation on relation NEXT
+r0 = vec_fill("Node", f64, 1.0)
+r  = fixpoint(v, r0, spmv(NEXT, v, dir=fwd, semiring=plus_times), max_iters=20, eps=1e-9)
+collect r :vec
 ```
 
 ---
 
 ## 5. Executing `.impk` Programs from Host SDKs
 
-In-process compilation and execution of `.impk` scripts is supported directly through the C-ABI (`IMPULSE_LANG_IMPK`), C++20 `impulse::impk::ImpKCompiler`, and Java 25 `ImpKCompiler`:
+In-process compilation and execution of `.impk` scripts is supported directly through the C-ABI (`impulse_compile_impk`), C++20 `impulse::impk::ImpKCompiler`, and Java `ImpKCompiler` / `GraphContext.impK`:
 
-=== "Java 25 (`ImpKCompiler`)"
+=== "Java (`GraphContext.impK`)"
     ```java
-    // Compile and execute ImpK scripts directly in-process
-    String script = "y = FOLLOWS * x\n";
-    CompiledQuery query = ImpKCompiler.compileToExecutable(script, snapshot, arena);
-    Object result = query.execute(snapshot, inputNodeId, arena);
+    try (GraphContext ctx = GraphContext.open(Path.of("graph.imps"))) {
+        QueryResult pr = ctx.impK("""
+            pr = pagerank_pull(EDGE, 0.85, 20)
+            top10 = topk(pr, 10)
+            collect top10 :vec
+            """);
+    }
     ```
 
-=== "C / C++20 (`impulse_compile_and_execute`)"
+=== "C / C++20 (`impulse_vm.h`)"
     ```c
     #include "impulse_vm.h"
 
-    const char* impk_script = "y = FOLLOWS * x\n";
+    uint8_t* impb = NULL;
+    size_t impb_len = 0;
+    char err[256] = {0};
+    impulse_compile_impk("t = triangles(EDGE)", snap, /*opt_flags=*/ 1,
+                         &impb, &impb_len, err, sizeof(err));
 
-    impulse_vm_state_t state = {0};
-    state.query_context = impulse_vm_context_create(snap);
-
-    impulse_vm_status_t status = impulse_compile_and_execute(
-        snap,
-        impk_script,
-        IMPULSE_LANG_IMPK,
-        &state,
-        /*input_seed=*/ 42
-    );
-
-    impulse_vm_context_destroy((impulse_vm_context_t*)state.query_context);
+    impulse_vm_memory_plan_t plan = {0};
+    impulse_vm_plan_memory(impb, impb_len, snap, /*max_dop=*/ 1, &plan);
+    // Initialize caller-owned scratch/result buffers and call impulse_vm_execute(...)
+    impulse_vm_free_bytes(impb);
     ```
-
-!!! note "Compile-Time Annotations Roadmap"
-    Direct script compilation via `ImpKCompiler.compileToExecutable(...)` is available today. Compile-time Java source code annotations (`@ImpKQuery`) and macro metaprogramming frontends are scheduled for the `v1.0.0` release.

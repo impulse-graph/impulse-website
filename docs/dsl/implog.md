@@ -1,115 +1,109 @@
 # ImpLog Specification (`.implog`)
 
-**ImpLog (`.implog`)** is the declarative **Datalog & Logic DSL** for **Impulse Graph Engine**, designed for fine-grained Relationship-Based Access Control (ReBAC / Zanzibar), transitive reachability, security policy verification, and recursive graph analytics.
+**ImpLog (`.implog`)** is the declarative **Monadic / Bound-Seed Graph-Datalog DSL** for **Impulse Graph Engine**, designed for Relationship-Based Access Control (ReBAC / Zanzibar), transitive reachability, mutually recursive path policies, and stratified negation.
 
-Unlike traditional query languages that struggle with unbounded recursion or duplicate path explosions, ImpLog evaluates Horn clauses (`Head :- Body`) using **set-theoretic semi-naïve fixed-point iteration** over off-heap bitsets, compiling directly to [`ImpScheme` IR](impscm.md) and `impOps` bytecode.
+ImpLog compiles directly to [`ImpScheme` v0.11 SSA IR](impscm.md) and `impOps` bytecode in both C++ (`impulse_compile_implog`) and Java (`ImpLogCompiler`), executing over off-heap frontiers with zero heap allocations.
 
 ---
 
-## 1. Syntax & Rule Primitives
+## 1. Supported Datalog Fragment & Honest Boundary
 
-ImpLog programs consist of **Relation Declarations (`.decl`)** and **Horn Rules (`Head :- Body.`)**:
+ImpLog v1 implements the **Monadic / Bound-Seed Graph-Datalog** fragment:
+
+- **Supported**:
+  - Unary and binary predicates (`p(X)`, `p(X, Y)`) anchored from a bound seed (`.seed(...)`, `?- pred($seed, Y).`, or domain-all).
+  - Multi-line Horn clauses (`Head :- Body.`) and `.decl` relation declarations validated against the snapshot catalog.
+  - Sequential edge joins (with automatic `:fwd` / `:rev` direction inference from variable binding order), converging intersections (`set-intersect`), disjunction (`set-union`), and node attribute comparisons (`U.active == true`, `D.score >= 10`).
+  - Self-recursive transitive closure (lowered to `walk :transitive*`) and **mutually recursive predicate SCCs** (discovered via Tarjan's SCC algorithm and lowered to `(fixpoint-multi ...)`).
+  - Rule-scoped stratified negation (`!denied(X)` lowered to `set-diff`, validated for negative-cycle freedom).
+- **Explicitly Rejected (`UNSUPPORTED_DATALOG_FRAGMENT`)**:
+  - Arbitrary $k$-ary ($k \ge 3$) relational heads, unstratifiable negation cycles, and general non-monadic multi-way relational joins fail at compile time with `UNSUPPORTED_DATALOG_FRAGMENT` rather than silently miscompiling.
+
+---
+
+## 2. Syntax & Examples
+
+### ReBAC Authorization with Transitive Closure & Negation
 
 ```prolog
-// 1. Typed Relation Declarations (mapped to .imps domains & relations)
-.decl direct_member(user: User, group: Group)
-.decl group_parent(child: Group, parent: Group)
-.decl doc_owner(doc: Document, user: User)
-.decl doc_editor(doc: Document, group: Group)
-.decl doc_viewer(doc: Document, group: Group)
-.decl account_locked(user: User)
+.decl direct_member(U: User, G: Group)
+.decl group_parent(G1: Group, G2: Group)
+.decl doc_viewer(G: Group, D: Document)
 
-// 2. Recursive Transitive Group Membership (Base + Inductive Step)
-member(U, G)      :- direct_member(U, G).
-member(U, Parent) :- member(U, Child), group_parent(Child, Parent).
+// Direct & transitive group membership
+member(U, G)  :- direct_member(U, G).
+member(U, G2) :- member(U, G1), group_parent(G1, G2).
 
-// 3. Permission Derivation & Stratified Negation (!)
-can_edit(U, D) :- doc_owner(D, U), !account_locked(U).
-can_edit(U, D) :- member(U, G), doc_editor(D, G), !account_locked(U).
-can_view(U, D) :- can_edit(U, D).
-can_view(U, D) :- member(U, G), doc_viewer(D, G), !account_locked(U).
+// Document viewer derivation
+can_view(U, D) :-
+    member(U, G),
+    doc_viewer(G, D).
+
+// Goal query binding $user parameter
+?- can_view($user, D).
 ```
 
-| ImpLog Construct | Syntax | Compiled `ImpulseVM` Execution |
+### Mutually Recursive Predicates (Tarjan SCC -> `fixpoint-multi`)
+
+```prolog
+.decl NEXT(X: Node, Y: Node)
+.seed(0)
+
+odd(X, Y)  :- NEXT(X, Y).
+odd(X, Z)  :- even(X, Y), NEXT(Y, Z).
+even(X, Z) :- odd(X, Y), NEXT(Y, Z).
+
+?- even(0, Y).
+```
+
+---
+
+## 3. Construct-to-IR Mapping
+
+| ImpLog Construct | Syntax | Lowered `ImpScheme` v0.11 |
 | :--- | :--- | :--- |
-| **Conjunction (Join)** | `H(X, Z) :- R1(X, Y), R2(Y, Z).` | Sequential CSR / CSC walk (`OP_CSR_WALK` / `OP_CSC_WALK`). |
-| **Disjunction (Union)**| `H(X, Y) :- R1(X, Y) ; R2(X, Y).`| Bitset union (`OP_SET_UNION` / `OP_ROARING_BITMAP_OR`). |
-| **Stratified Negation**| `H(X) :- R(X), !Banned(X).` | Bitset difference (`OP_ROARING_BITMAP_AND_NOT`). |
-| **Bound Query Goal** | `?- can_view("usr_alice", Doc).` | **Magic Sets** rewrite pushing the seed binding to the root walk. |
-| **Lattice Aggregation (Roadmap)** | `Dist(X, Y, min(C)) :- ...` | Monoidal in-flight reduction ($\bigoplus$) at target nodes (expressed via Fluent API `.outWithState`). |
+| **Relation Declaration** | `.decl EDGE(X: Node, Y: Node)` | Schema-validated against `.imps` catalog |
+| **Conjunction (Join)** | `H(X, Z) :- R1(X, Y), R2(Y, Z).` | Sequential `(walk :fwd/:rev ...)` |
+| **Disjunction (Union)** | Multiple rules for `H` | `(set-union ...)` |
+| **Self-Recursion** | `reach(X, Z) :- reach(X, Y), E(Y, Z).` | `(walk :fwd "E" ... :transitive*)` |
+| **Mutual Recursion** | SCC `{odd, even}` | `(fixpoint-multi ((odd ...) (even ...)) (step ...) even)` |
+| **Stratified Negation** | `H(X, Y) :- R(X, Y), !denied(Y).` | `(set-diff ...)` |
+| **Bound Query Goal** | `?- can_view($user, D).` | `(param $user (id "User"))` + `(seed "User" $user)` |
 
 ---
 
-## 2. Key Compiler Optimizations
+## 4. Cross-DSL Composition
 
-1. **Semi-Naïve Fixed-Point Evaluation ($\Delta \mathcal{S}_{t+1} = \tau(\Delta \mathcal{S}_t) \setminus \mathcal{S}_{\text{visited}}$)**:
-    * Recursive rules never re-traverse edges from already-visited nodes. Each iteration expands only the newly discovered delta frontier $\Delta \mathcal{S}_t$ and subtracts $\mathcal{S}_{\text{visited}}$ via a single `OP_ROARING_BITMAP_AND_NOT` instruction until $\Delta \mathcal{S}_{t+1} = \emptyset$.
-2. **Magic Sets Goal-Directed Rewriting**:
-    * When a query binds a specific entity (e.g., `?- can_view("usr_alice", Doc)`), the compiler rewrites the recursive rules so `ImpulseVM` expands **only the subgraph reachable from `"usr_alice"`** rather than materializing group memberships for every user in the snapshot.
-3. **Lattice Datalog ($\text{Datalog}^\mathcal{L}$ — Planned Roadmap)**:
-    * Formal semiring aggregations (`min`, `max`, `sum`) inside recursive rule heads are scheduled for `v1.0.0`. In `v0.10.0`, monotonic reductions are evaluated with zero heap allocations using the Fluent Traversal API (`.outWithState(...)`) and VM opcodes `OP_CSR_WALK_REDUCE` / `OP_MXV`.
+ImpLog programs can be embedded inline inside both `ImpScheme` (`(implog "...")`) and `ImpK` (`s = implog("...")`) to feed logical frontiers directly into graph kernels such as `bfs_levels` or `ppr_acl`:
 
----
-
-## 3. Compiling & Running `.implog` Programs via CLI
-
-```bash
-# 1. Compile .implog rules into human-readable ImpAsm (.impas)
-impulse compile authz.implog -o authz.impas
-
-# 2. Inspect intermediate ImpScheme S-Expression IR (.impscm)
-impulse compile authz.implog --emit-ir
-
-# 3. Assemble into binary impOps bytecode (.impb) and run against a snapshot
-impulse assemble -i authz.impas -o authz.impb
-impulse run --snapshot production.imps --bytecode authz.impb --input-val 1042
+```impk
+eligible = implog(".seed(0)\nreach(X, Y) :- NEXT(X, Y).")
+levels   = bfs_levels(NEXT, eligible)
+collect levels :vec
 ```
 
 ---
 
-## 4. Executing `.implog` Rules from Host SDKs
+## 5. Executing `.implog` Programs from Host SDKs
 
-You can compile and execute `.implog` programs directly inside your application using the in-kernel compiler C-ABI (`IMPULSE_LANG_IMPLOG`), the C++20 `DatalogParser`, or by loading pre-assembled `.impb` bytecode in Java and polyglot SDKs:
-
-=== "C / C++20 (`impulse_compile_and_execute`)"
+=== "C / C++20 (`impulse_vm.h`)"
     ```c
     #include "impulse_vm.h"
 
-    const char* implog_rules =
-        "member(U, G) :- direct_member(U, G).\n"
-        "member(U, P) :- member(U, C), group_parent(C, P).\n"
-        "?- member(1042, G).\n";
+    uint8_t* impb = NULL;
+    size_t impb_len = 0;
+    char err[256] = {0};
+    impulse_compile_implog(rules, snap, /*opt_flags=*/ 1,
+                           &impb, &impb_len, err, sizeof(err));
 
-    impulse_vm_state_t state = {0};
-    state.query_context = impulse_vm_context_create(snap);
-
-    // Compile .implog -> ImpScheme -> impOps and execute in a single call
-    impulse_vm_status_t status = impulse_compile_and_execute(
-        snap,
-        implog_rules,
-        IMPULSE_LANG_IMPLOG,
-        &state,
-        /*input_seed=*/ 1042
-    );
-
-    impulse_vm_context_destroy((impulse_vm_context_t*)state.query_context);
+    impulse_vm_memory_plan_t plan = {0};
+    impulse_vm_plan_memory(impb, impb_len, snap, /*max_dop=*/ 1, &plan);
+    // Initialize caller-owned scratch/result buffers and call impulse_vm_execute(...)
+    impulse_vm_free_bytes(impb);
     ```
 
-=== "Java 25 / Polyglot (Pre-Compiled `.impb` Bytecode)"
+=== "Java (`ImpLogCompiler`)"
     ```java
-    // Pre-compile via CLI:
-    //   impulse compile authz.implog -o authz.impas && impulse assemble -i authz.impas -o authz.impb
-    byte[] bytecodeBytes = Files.readAllBytes(Path.of("authz.impb"));
-
-    try (Arena arena = Arena.ofConfined()) {
-        MemorySegment prog = arena.allocateFrom(ValueLayout.JAVA_BYTE, bytecodeBytes);
-        int instructionCount = (int) (bytecodeBytes.length / VmStateLayout.INSTRUCTION_SIZE_BYTES);
-
-        // Compile to fused MethodHandle chain or execute directly in ImpulseVmInterpreter
-        MethodHandle mh = ImpulseMethodHandleCompiler.compile(prog, instructionCount);
-        ImpulseBitSet permittedDocs = (ImpulseBitSet) mh.invoke(graph, 1042, arena);
-    }
+    String ir = ImpLogCompiler.lowerToImpScheme(rules, snapshot);
+    ImpScmCompiler.CompileResult compiled = ImpScmCompiler.compile(ir, snapshot);
     ```
-
-!!! note
-    **In-Process Java Execution & Annotations**: In-process compilation of `.implog` rule strings is supported directly in Java via `ImpLogCompiler.compileToExecutable(rules, snap, arena)`. Compile-time Java source annotations (`@ImpLogRule`) are scheduled for the `v1.0.0` release.
