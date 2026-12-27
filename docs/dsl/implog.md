@@ -11,13 +11,13 @@ ImpLog compiles directly to [`ImpScheme` v0.11 SSA IR](impscm.md) and `impOps` b
 ImpLog v1 implements the **Monadic / Bound-Seed Graph-Datalog** fragment:
 
 - **Supported**:
-  - Unary and binary predicates (`p(X)`, `p(X, Y)`) anchored from a bound seed (`.seed(...)`, `?- pred($seed, Y).`, or domain-all).
-  - Multi-line Horn clauses (`Head :- Body.`) and `.decl` relation declarations validated against the snapshot catalog.
-  - Sequential edge joins (with automatic `:fwd` / `:rev` direction inference from variable binding order), converging intersections (`set-intersect`), disjunction (`set-union`), and node attribute comparisons (`U.active == true`, `D.score >= 10`).
-  - Self-recursive transitive closure (lowered to `walk :transitive*`) and **mutually recursive predicate SCCs** (discovered via Tarjan's SCC algorithm and lowered to `(fixpoint-multi ...)`).
-  - Rule-scoped stratified negation (`!denied(X)` lowered to `set-diff`, validated for negative-cycle freedom).
+    - Unary and binary predicates (`p(X)`, `p(X, Y)`) anchored from a bound seed (`.seed(...)`, `?- pred($seed, Y).`, or domain-all).
+    - Multi-line Horn clauses (`Head :- Body.`) and `.decl` relation declarations validated against the snapshot catalog.
+    - Sequential edge joins (with automatic `:fwd` / `:rev` direction inference from variable binding order), converging intersections (`set-intersect`), disjunction (`set-union`), and node attribute comparisons (`U.active == true`, `D.score >= 10`).
+    - Self-recursive transitive closure (lowered to `walk :transitive*`) and **mutually recursive predicate SCCs** (discovered via Tarjan's SCC algorithm and lowered to `(fixpoint-multi ...)`).
+    - Rule-scoped stratified negation (`!denied(X)` lowered to `set-diff`, validated for negative-cycle freedom).
 - **Explicitly Rejected (`UNSUPPORTED_DATALOG_FRAGMENT`)**:
-  - Arbitrary $k$-ary ($k \ge 3$) relational heads, unstratifiable negation cycles, and general non-monadic multi-way relational joins fail at compile time with `UNSUPPORTED_DATALOG_FRAGMENT` rather than silently miscompiling.
+    - Arbitrary $k$-ary ($k \ge 3$) relational heads, unstratifiable negation cycles, and general non-monadic multi-way relational joins fail at compile time with `UNSUPPORTED_DATALOG_FRAGMENT` rather than silently miscompiling.
 
 ---
 
