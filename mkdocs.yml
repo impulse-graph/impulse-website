@@ -124,6 +124,7 @@ nav:
       - PyTorch GNN & Vamana Vector Search: ecosystems/python/gnn-and-vector-search.md
     - Native, C-ABI & Systems:
       - C/C++20, Rust, Go, .NET & Node.js: ecosystems/native/index.md
+      - nanoimps (ISO C99 Reader): ecosystems/native/nanoimps.md
       - CLI Optimization, Audit & Signing: ecosystems/native/cli-reference.md
     - AI Coding Agents:
       - Using Impulse with AI Agents: ai/index.md
